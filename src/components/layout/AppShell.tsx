@@ -1,8 +1,9 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { NavLink, useMatch } from 'react-router-dom';
-import { Bot, ChevronRight, Gem, LogOut, Moon, Shield, Sun, Target } from 'lucide-react';
+import { BookOpenCheck, Bot, ChevronRight, Gem, Headphones, LogOut, Moon, Shield, Sun, Target } from 'lucide-react';
 import { useAuth } from '@/features/auth/AuthContext';
 import { InstallAppPrompt } from '@/components/pwa/InstallAppPrompt';
+import { HowItWorksModal } from '@/components/ui/HowItWorksModal';
 import { LocaleSelector, useI18n } from '@/lib/i18n';
 import { supabase } from '@/lib/supabase';
 import { StudentSupportWidget } from '@/components/support/StudentSupportWidget';
@@ -98,6 +99,42 @@ export function AppShell({ children }: { children: ReactNode }) {
           ))}
 
           <NavLink
+            to="/vocabulary"
+            className={({ isActive }) =>
+              `flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition ${
+                isActive
+                  ? 'bg-[#D4AF37] text-[#0B1F3B] shadow-sm'
+                  : 'text-[#0B1F3B]/80 dark:text-slate-200 hover:bg-[#F4F6FA] dark:hover:bg-[#1F4E79]/40'
+              }`
+            }
+          >
+            {({ isActive }) => (
+              <>
+                <BookOpenCheck className={`h-4 w-4 shrink-0 ${isActive ? 'text-[#0B1F3B]' : 'text-[#22C9A4]'}`} />
+                <span>{t('nav_vocabulary')}</span>
+              </>
+            )}
+          </NavLink>
+
+          <NavLink
+            to="/podcasts"
+            className={({ isActive }) =>
+              `flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition ${
+                isActive
+                  ? 'bg-[#D4AF37] text-[#0B1F3B] shadow-sm'
+                  : 'text-[#0B1F3B]/80 dark:text-slate-200 hover:bg-[#F4F6FA] dark:hover:bg-[#1F4E79]/40'
+              }`
+            }
+          >
+            {({ isActive }) => (
+              <>
+                <Headphones className={`h-4 w-4 shrink-0 ${isActive ? 'text-[#0B1F3B]' : 'text-[#D4AF37]'}`} />
+                <span>{t('nav_podcasts')}</span>
+              </>
+            )}
+          </NavLink>
+
+          <NavLink
             to="/goals"
             className={({ isActive }) =>
               `flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition ${
@@ -181,6 +218,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
             </button>
           </div>
+          <HowItWorksModal variant="sidebar" />
           <InstallAppPrompt variant="sidebar" />
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-slate-500 dark:text-slate-300 truncate">
@@ -212,6 +250,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           />
           <div className="flex items-center gap-2">
             <LocaleSelector compact />
+            <HowItWorksModal variant="header" />
             <InstallAppPrompt variant="header" />
             <button
               type="button"

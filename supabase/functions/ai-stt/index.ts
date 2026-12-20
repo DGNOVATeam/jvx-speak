@@ -1,4 +1,5 @@
 import { corsHeaders, requireAuthenticatedUser } from '../_shared/auth.ts';
+import { runInBackground } from '../_shared/ai/provider.ts';
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
@@ -75,35 +76,42 @@ Deno.serve(async (req) => {
       data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() ?? '';
 
     if (auth.adminClient) {
+      const adminClient = auth.adminClient;
+      const studentId = auth.user.id;
       const inTokens = data?.usageMetadata?.promptTokenCount ?? 0;
       const outTokens = data?.usageMetadata?.candidatesTokenCount ?? 0;
+      const latencyMs = Date.now() - start;
       const estimatedCostUsd = Number(
         ((inTokens / 1_000_000) * 0.30 + (outTokens / 1_000_000) * 0.30).toFixed(6)
       );
 
-      const { data: interaction } = await auth.adminClient
-        .schema('core_ai')
-        .from('ai_interactions')
-        .insert({
-          student_id: auth.user.id,
-          agent_name: 'SpeechToText',
-          status: 'success',
-          sanitized_summary: `STT (${targetLang})`,
-        })
-        .select('id')
-        .single();
+      runInBackground(
+        (async () => {
+          const { data: interaction } = await adminClient
+            .schema('core_ai')
+            .from('ai_interactions')
+            .insert({
+              student_id: studentId,
+              agent_name: 'SpeechToText',
+              status: 'success',
+              sanitized_summary: `STT (${targetLang})`,
+            })
+            .select('id')
+            .single();
 
-      if (interaction) {
-        await auth.adminClient.schema('core_ai').from('model_usage').insert({
-          interaction_id: interaction.id,
-          provider: 'google_gemini',
-          model_name: 'gemini-flash-lite-latest',
-          input_tokens: inTokens,
-          output_tokens: outTokens,
-          estimated_cost_usd: estimatedCostUsd,
-          latency_ms: Date.now() - start,
-        });
-      }
+          if (interaction) {
+            await adminClient.schema('core_ai').from('model_usage').insert({
+              interaction_id: interaction.id,
+              provider: 'google_gemini',
+              model_name: 'gemini-flash-lite-latest',
+              input_tokens: inTokens,
+              output_tokens: outTokens,
+              estimated_cost_usd: estimatedCostUsd,
+              latency_ms: latencyMs,
+            });
+          }
+        })()
+      );
     }
 
     return new Response(JSON.stringify({ transcript }), {

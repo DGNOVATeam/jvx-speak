@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { AlertCircle, CheckCircle2 } from 'lucide-react';
 import { supabase, isSupabaseConfigured } from '@/lib/supabase';
 import { LocaleSelector, useI18n, type UiLocale } from '@/lib/i18n';
+import { HowItWorksModal } from '@/components/ui/HowItWorksModal';
 
 const authSchema = z.object({
   fullName: z.string().optional(),
@@ -200,6 +201,8 @@ export function LoginPage() {
             {isSubmitting ? '...' : mode === 'login' ? t('login_btn_signin') : t('login_btn_signup')}
           </button>
         </form>
+
+        <HowItWorksModal variant="login" />
       </div>
     </div>
   );

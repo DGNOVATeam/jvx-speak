@@ -8,6 +8,8 @@ const DICTIONARY: Record<UiLocale, Record<string, string>> = {
   'pt-BR': {
     nav_home: 'Início',
     nav_courses: 'Cursos',
+    nav_vocabulary: 'Vocabulário 2000',
+    nav_podcasts: 'Podcasts RSS',
     nav_skills: 'Progresso CEFR',
     nav_schedule: 'Agenda SRS',
     nav_settings: 'Meu Plano',
@@ -38,6 +40,8 @@ const DICTIONARY: Record<UiLocale, Record<string, string>> = {
   es: {
     nav_home: 'Inicio',
     nav_courses: 'Cursos',
+    nav_vocabulary: 'Vocabulario 2000',
+    nav_podcasts: 'Podcasts RSS',
     nav_skills: 'Progreso CEFR',
     nav_schedule: 'Agenda SRS',
     nav_settings: 'Mi Plan',
@@ -68,6 +72,8 @@ const DICTIONARY: Record<UiLocale, Record<string, string>> = {
   en: {
     nav_home: 'Home',
     nav_courses: 'Courses',
+    nav_vocabulary: 'Vocabulary 2000',
+    nav_podcasts: 'Podcasts RSS',
     nav_skills: 'CEFR Progress',
     nav_schedule: 'SRS Schedule',
     nav_settings: 'My Plan',

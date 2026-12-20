@@ -1,5 +1,6 @@
 // ============================================================================
 // AIProvider — Camada Agnóstica de Provedor + Implementação Google Gemini
+// JVX Turbo: thinkingBudget=0 para chamadas rápidas + runInBackground logs
 // ============================================================================
 
 export interface AIUsageMetrics {
@@ -23,6 +24,7 @@ export interface AIGenerateOptions {
   temperature?: number;
   timeoutMs?: number;
   maxOutputTokens?: number;
+  disableThinking?: boolean;
 }
 
 export interface SchemaValidator<T> {
@@ -34,6 +36,26 @@ export interface AIProvider {
     schema: SchemaValidator<T>,
     options: AIGenerateOptions
   ): Promise<AIGenerateResult<T>>;
+}
+
+/**
+ * Executa tarefas não-bloqueantes (logs de telemetria/custo) fora do caminho
+ * crítico da resposta HTTP usando EdgeRuntime.waitUntil quando disponível.
+ */
+export function runInBackground(task: Promise<unknown>): void {
+  const safeTask = task.catch(() => undefined);
+  const edgeRuntime = (globalThis as unknown as {
+    EdgeRuntime?: { waitUntil?: (p: Promise<unknown>) => void };
+  }).EdgeRuntime;
+  if (edgeRuntime && typeof edgeRuntime.waitUntil === 'function') {
+    try {
+      edgeRuntime.waitUntil(safeTask);
+      return;
+    } catch {
+      // Fallback silencioso
+    }
+  }
+  void safeTask;
 }
 
 /**
@@ -52,6 +74,8 @@ export function wrapStudentInput(rawInput: string): string {
 const GEMINI_COST_PER_1M: Record<string, { in: number; out: number }> = {
   'gemini-flash-latest': { in: 0.15, out: 0.60 },
   'gemini-flash-lite-latest': { in: 0.075, out: 0.30 },
+  'gemini-2.5-flash': { in: 0.15, out: 0.60 },
+  'gemini-2.5-flash-lite': { in: 0.075, out: 0.30 },
 };
 
 export class GeminiProvider implements AIProvider {
@@ -71,16 +95,25 @@ export class GeminiProvider implements AIProvider {
     options: AIGenerateOptions
   ): Promise<AIGenerateResult<T>> {
     const model = options.model ?? this.defaultModel;
-    const timeoutMs = options.timeoutMs ?? 15000;
+    const timeoutMs = options.timeoutMs ?? 20000;
+    const disableThinking = options.disableThinking ?? true;
     const start = Date.now();
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
 
-    try {
+    const callGemini = async (withThinkingOff: boolean) => {
       const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+      const generationConfig: Record<string, unknown> = {
+        temperature: options.temperature ?? 0.4,
+        maxOutputTokens: options.maxOutputTokens ?? 1024,
+        responseMimeType: 'application/json',
+      };
+      if (withThinkingOff) {
+        generationConfig.thinkingConfig = { thinkingBudget: 0 };
+      }
 
-      const response = await fetch(endpoint, {
+      return fetch(endpoint, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -101,13 +134,23 @@ export class GeminiProvider implements AIProvider {
               parts: [{ text: options.userPrompt }],
             },
           ],
-          generationConfig: {
-            temperature: options.temperature ?? 0.4,
-            maxOutputTokens: options.maxOutputTokens ?? 1024,
-            responseMimeType: 'application/json',
-          },
+          generationConfig,
         }),
       });
+    };
+
+    try {
+      let response = await callGemini(disableThinking);
+
+      // Fallback automático se o modelo não aceitar thinkingConfig
+      if (!response.ok && response.status === 400 && disableThinking) {
+        const errBody = await response.text();
+        if (/thinking/i.test(errBody)) {
+          response = await callGemini(false);
+        } else {
+          throw new Error(`Gemini API error (400): ${errBody}`);
+        }
+      }
 
       if (!response.ok) {
         const errBody = await response.text();

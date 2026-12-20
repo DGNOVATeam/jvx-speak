@@ -1,5 +1,5 @@
 import { corsHeaders, requireAuthenticatedUser } from '../_shared/auth.ts';
-import { GeminiProvider, wrapStudentInput } from '../_shared/ai/provider.ts';
+import { GeminiProvider, runInBackground, wrapStudentInput } from '../_shared/ai/provider.ts';
 import { TeacherAgentOutputSchema } from '../_shared/ai/contracts.ts';
 
 Deno.serve(async (req) => {
@@ -130,31 +130,35 @@ Rules:
       throw aiErr;
     }
 
-    // Registrar interação e consumo de tokens/custo
-    const { data: interaction } = await adminClient
-      .schema('core_ai')
-      .from('ai_interactions')
-      .insert({
-        student_id: user.id,
-        agent_name: 'TeacherAgent',
-        lesson_id: lessonId,
-        status: 'success',
-        sanitized_summary: `Lesson ${lesson.title} turn`,
-      })
-      .select('id')
-      .single();
+    // Registrar interação e consumo em background (0ms de bloqueio na resposta)
+    runInBackground(
+      (async () => {
+        const { data: interaction } = await adminClient
+          .schema('core_ai')
+          .from('ai_interactions')
+          .insert({
+            student_id: user.id,
+            agent_name: 'TeacherAgent',
+            lesson_id: lessonId,
+            status: 'success',
+            sanitized_summary: `Lesson ${lesson.title} turn`,
+          })
+          .select('id')
+          .single();
 
-    if (interaction && usageMetrics) {
-      await adminClient.schema('core_ai').from('model_usage').insert({
-        interaction_id: interaction.id,
-        provider: usageMetrics.provider,
-        model_name: usageMetrics.model,
-        input_tokens: usageMetrics.inputTokens,
-        output_tokens: usageMetrics.outputTokens,
-        estimated_cost_usd: usageMetrics.estimatedCostUsd,
-        latency_ms: usageMetrics.latencyMs,
-      });
-    }
+        if (interaction && usageMetrics) {
+          await adminClient.schema('core_ai').from('model_usage').insert({
+            interaction_id: interaction.id,
+            provider: usageMetrics.provider,
+            model_name: usageMetrics.model,
+            input_tokens: usageMetrics.inputTokens,
+            output_tokens: usageMetrics.outputTokens,
+            estimated_cost_usd: usageMetrics.estimatedCostUsd,
+            latency_ms: usageMetrics.latencyMs,
+          });
+        }
+      })()
+    );
 
     return new Response(JSON.stringify({ teacher: resultData }), {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },

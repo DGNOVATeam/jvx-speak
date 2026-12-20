@@ -118,6 +118,34 @@ export function GoalsAndAchievementsPanel({
     },
   });
 
+  const { data: vocabActiveCount = 0 } = useQuery({
+    queryKey: ['student-vocab-active-count', user?.id],
+    enabled: Boolean(user?.id),
+    queryFn: async () => {
+      const { count } = await supabase
+        .schema('core_learning')
+        .from('vocabulary_progress')
+        .select('word_id', { count: 'exact', head: true })
+        .eq('student_id', user!.id)
+        .eq('status', 'active');
+      return count ?? 0;
+    },
+  });
+
+  const { data: podcastDoneCount = 0 } = useQuery({
+    queryKey: ['student-podcast-done-count', user?.id],
+    enabled: Boolean(user?.id),
+    queryFn: async () => {
+      const { count } = await supabase
+        .schema('core_learning')
+        .from('podcast_progress')
+        .select('episode_id', { count: 'exact', head: true })
+        .eq('student_id', user!.id)
+        .eq('completed', true);
+      return count ?? 0;
+    },
+  });
+
   const dailyGoal = prefs?.daily_minutes_goal ?? 20;
   const todayIso = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
   const todayRow = presenceRows.find((r) => r.activity_date === todayIso);
@@ -227,6 +255,18 @@ export function GoalsAndAchievementsPanel({
       title: '100 Minutos',
       desc: '100+ min totais de imersão',
       unlocked: totalMinutes >= 100,
+    },
+    {
+      id: 'vocab_2000_start',
+      title: 'Mestre das 2000 Palavras',
+      desc: `${vocabActiveCount}/50 palavras no domínio ativo`,
+      unlocked: vocabActiveCount >= 50,
+    },
+    {
+      id: 'podcast_immersion',
+      title: 'Imersão Podcast',
+      desc: `${podcastDoneCount}/3 episódios concluídos no app`,
+      unlocked: podcastDoneCount >= 3,
     },
   ];
 

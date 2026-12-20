@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { corsHeaders, requireAuthenticatedUser } from '../_shared/auth.ts';
-import { GeminiProvider, wrapStudentInput } from '../_shared/ai/provider.ts';
+import { GeminiProvider, runInBackground, wrapStudentInput } from '../_shared/ai/provider.ts';
 
 const TutorTurnSchema = z.object({
   reply: z.string(),
@@ -9,7 +9,8 @@ const TutorTurnSchema = z.object({
   follow_up_question: z.string(),
 });
 
-const LIVE_MODEL = 'gemini-2.5-flash-native-audio-preview-09-2025';
+const LIVE_MODEL = Deno.env.get('GEMINI_LIVE_MODEL') ?? 'gemini-live-2.5-flash-native-audio';
+const LIVE_MODEL_FALLBACK = 'gemini-2.5-flash-native-audio-preview-12-2025';
 const LIVE_COST_PER_SECOND_USD = 0.0002; // ~$0.012/min
 
 Deno.serve(async (req) => {
@@ -80,31 +81,36 @@ Deno.serve(async (req) => {
       let ephemeralToken: string | null = null;
       let tokenError: string | null = null;
 
-      try {
-        const expireTime = new Date(Date.now() + 15 * 60 * 1000).toISOString();
-        const tokenRes = await fetch(
-          `https://generativelanguage.googleapis.com/v1alpha/auth_tokens?key=${geminiKey}`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              uses: 1,
-              expireTime,
-              bidiGenerateContentSetup: {
-                model: `models/${LIVE_MODEL}`,
-              },
-            }),
-          }
-        );
+      let selectedLiveModel = LIVE_MODEL;
+      for (const candidateModel of [LIVE_MODEL, LIVE_MODEL_FALLBACK]) {
+        try {
+          const expireTime = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+          const tokenRes = await fetch(
+            `https://generativelanguage.googleapis.com/v1alpha/auth_tokens?key=${geminiKey}`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                uses: 1,
+                expireTime,
+                bidiGenerateContentSetup: {
+                  model: `models/${candidateModel}`,
+                },
+              }),
+            }
+          );
 
-        if (tokenRes.ok) {
-          const tokenData = await tokenRes.json();
-          ephemeralToken = tokenData?.name ?? null;
-        } else {
-          tokenError = await tokenRes.text();
+          if (tokenRes.ok) {
+            const tokenData = await tokenRes.json();
+            ephemeralToken = tokenData?.name ?? null;
+            selectedLiveModel = candidateModel;
+            if (ephemeralToken) break;
+          } else {
+            tokenError = await tokenRes.text();
+          }
+        } catch (e) {
+          tokenError = e instanceof Error ? e.message : 'Token endpoint unavailable';
         }
-      } catch (e) {
-        tokenError = e instanceof Error ? e.message : 'Token endpoint unavailable';
       }
 
       const { data: interaction } = await auth.adminClient
@@ -122,7 +128,7 @@ Deno.serve(async (req) => {
       return new Response(
         JSON.stringify({
           interactionId: interaction?.id ?? null,
-          model: LIVE_MODEL,
+          model: selectedLiveModel,
           wsEndpoint:
             'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained',
           ephemeralToken,
@@ -211,29 +217,35 @@ Rules:
       maxOutputTokens: 500,
     });
 
-    const { data: interaction } = await auth.adminClient
-      .schema('core_ai')
-      .from('ai_interactions')
-      .insert({
-        student_id: auth.user.id,
-        agent_name: 'LiveTutorChat',
-        status: 'success',
-        sanitized_summary: `Tutor Tema: ${topic.slice(0, 35)}`,
-      })
-      .select('id')
-      .single();
+    const adminClient = auth.adminClient;
+    const studentId = auth.user.id;
+    runInBackground(
+      (async () => {
+        const { data: interaction } = await adminClient
+          .schema('core_ai')
+          .from('ai_interactions')
+          .insert({
+            student_id: studentId,
+            agent_name: 'LiveTutorChat',
+            status: 'success',
+            sanitized_summary: `Tutor Tema: ${topic.slice(0, 35)}`,
+          })
+          .select('id')
+          .single();
 
-    if (interaction) {
-      await auth.adminClient.schema('core_ai').from('model_usage').insert({
-        interaction_id: interaction.id,
-        provider: result.usage.provider,
-        model_name: result.usage.model,
-        input_tokens: result.usage.inputTokens,
-        output_tokens: result.usage.outputTokens,
-        estimated_cost_usd: result.usage.estimatedCostUsd,
-        latency_ms: result.usage.latencyMs,
-      });
-    }
+        if (interaction) {
+          await adminClient.schema('core_ai').from('model_usage').insert({
+            interaction_id: interaction.id,
+            provider: result.usage.provider,
+            model_name: result.usage.model,
+            input_tokens: result.usage.inputTokens,
+            output_tokens: result.usage.outputTokens,
+            estimated_cost_usd: result.usage.estimatedCostUsd,
+            latency_ms: result.usage.latencyMs,
+          });
+        }
+      })()
+    );
 
     return new Response(
       JSON.stringify({

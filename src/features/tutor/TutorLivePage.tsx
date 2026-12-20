@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
   Bot,
@@ -36,9 +36,11 @@ const PRESET_TOPICS = [
 
 export function TutorLivePage() {
   const { user, profile } = useAuth();
+  const [searchParams] = useSearchParams();
+  const topicFromQuery = searchParams.get('topic')?.trim() ?? '';
 
   const [selectedTopic, setSelectedTopic] = useState(PRESET_TOPICS[0].prompt);
-  const [customTopic, setCustomTopic] = useState('');
+  const [customTopic, setCustomTopic] = useState(topicFromQuery);
   const [mode, setMode] = useState<'guided' | 'live'>('guided');
   const [autoSpeak, setAutoSpeak] = useState(true);
   const [isSpeaking, setIsSpeaking] = useState(false);

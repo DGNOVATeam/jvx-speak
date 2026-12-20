@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { CheckCircle2, Clock, Sparkles, ArrowRight, BookOpen } from 'lucide-react';
+import { CheckCircle2, Clock, Sparkles, ArrowRight, BookOpen, BookOpenCheck, Headphones } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/features/auth/AuthContext';
 import { GoalsAndAchievementsPanel } from '@/components/gamification/GoalsAndAchievementsPanel';
@@ -73,6 +73,46 @@ export function DashboardPage() {
       const { data, error } = await supabase.functions.invoke('pedagogical-next');
       if (error) return null;
       return data?.decision ?? null;
+    },
+  });
+
+  const { data: vocabStats } = useQuery({
+    queryKey: ['dash-vocab-stats', user?.id],
+    enabled: Boolean(user?.id),
+    queryFn: async () => {
+      const nowIso = new Date().toISOString();
+      const [activeRes, dueRes] = await Promise.all([
+        supabase
+          .schema('core_learning')
+          .from('vocabulary_progress')
+          .select('word_id', { count: 'exact', head: true })
+          .eq('student_id', user!.id)
+          .eq('status', 'active'),
+        supabase
+          .schema('core_learning')
+          .from('vocabulary_progress')
+          .select('word_id', { count: 'exact', head: true })
+          .eq('student_id', user!.id)
+          .lte('due_at', nowIso),
+      ]);
+      return { active: activeRes.count ?? 0, due: dueRes.count ?? 0 };
+    },
+  });
+
+  const studentCefr = enrollment?.estimated_cefr_level ?? 'A1';
+  const { data: recommendedPodcast } = useQuery({
+    queryKey: ['dash-recommended-podcast', studentCefr],
+    queryFn: async () => {
+      const { data } = await supabase
+        .schema('core_curriculum')
+        .from('podcasts')
+        .select('id, title, cefr_level, accent, cover_url, avg_duration_min')
+        .eq('is_active', true)
+        .eq('cefr_level', studentCefr)
+        .order('order_index', { ascending: true })
+        .limit(1)
+        .maybeSingle();
+      return data;
     },
   });
 
@@ -182,6 +222,79 @@ export function DashboardPage() {
             <ArrowRight className="h-4 w-4" />
           </Link>
         )}
+      </div>
+
+      {/* Imersão Diária: Vocabulário 2000 + Podcasts RSS */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <Link
+          to="/vocabulary"
+          className="group rounded-2xl border border-[#22C9A4]/40 bg-white dark:bg-[#0B1F3B] p-5 hover:border-[#22C9A4] transition flex flex-col justify-between gap-4"
+        >
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#22C9A4]">
+                <BookOpenCheck className="h-4 w-4" /> Vocabulário 2000 (95% da fala)
+              </span>
+              <span className="text-xs font-bold text-[#D4AF37]">
+                {vocabStats?.active ?? 0}/2000
+              </span>
+            </div>
+            <h3 className="text-base font-bold text-[#0B1F3B] dark:text-white group-hover:text-[#22C9A4] transition">
+              25 Categorias · Repetição Espaçada & Speaking
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-300">
+              {vocabStats?.due
+                ? `${vocabStats.due} revisões aguardando você hoje.`
+                : 'Comece com 10 palavras novas por dia usando áudio neural e micro-jogos.'}
+            </p>
+          </div>
+          <div className="space-y-1.5">
+            <div className="h-1.5 rounded-full bg-slate-200 dark:bg-[#06152B] overflow-hidden">
+              <div
+                className="h-full bg-gradient-to-r from-[#22C9A4] to-[#D4AF37]"
+                style={{ width: `${Math.min(100, Math.round(((vocabStats?.active ?? 0) / 2000) * 100))}%` }}
+              />
+            </div>
+            <span className="inline-flex items-center gap-1 text-xs font-bold text-[#22C9A4]">
+              Treinar vocabulário agora <ArrowRight className="h-3.5 w-3.5" />
+            </span>
+          </div>
+        </Link>
+
+        <Link
+          to="/podcasts"
+          className="group rounded-2xl border border-[#D4AF37]/40 bg-white dark:bg-[#0B1F3B] p-5 hover:border-[#D4AF37] transition flex flex-col justify-between gap-4"
+        >
+          <div className="flex items-start gap-3">
+            {recommendedPodcast?.cover_url ? (
+              <img
+                src={recommendedPodcast.cover_url}
+                alt={recommendedPodcast.title}
+                className="h-14 w-14 rounded-xl object-cover shrink-0 bg-slate-800"
+              />
+            ) : (
+              <div className="h-14 w-14 rounded-xl bg-[#D4AF37]/15 flex items-center justify-center shrink-0">
+                <Headphones className="h-6 w-6 text-[#D4AF37]" />
+              </div>
+            )}
+            <div className="min-w-0 space-y-1">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#D4AF37]">
+                <Headphones className="h-3.5 w-3.5" /> Podcast Studio RSS ({studentCefr})
+              </span>
+              <h3 className="text-base font-bold text-[#0B1F3B] dark:text-white group-hover:text-[#D4AF37] transition truncate">
+                {recommendedPodcast?.title ?? '24 Podcasts A1 → C2'}
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-300">
+                {recommendedPodcast
+                  ? `${recommendedPodcast.accent} · ~${recommendedPodcast.avg_duration_min} min · Player nativo com Loop A-B e Quiz IA`
+                  : 'Ouça episódios reais dentro do app com velocidade ajustável e tradução ao clique.'}
+              </p>
+            </div>
+          </div>
+          <span className="inline-flex items-center gap-1 text-xs font-bold text-[#D4AF37]">
+            Abrir Podcast Studio <ArrowRight className="h-3.5 w-3.5" />
+          </span>
+        </Link>
       </div>
 
       {/* Metas Diárias (20m), Desafios & Gestão de Conquistas */}

@@ -1,14 +1,42 @@
 import { supabase } from '@/lib/supabase';
 
-// Cache em memória para não chamar a API de TTS duas vezes para a mesma frase
-const audioCache = new Map<string, string>();
+// ============================================================================
+// JVX Turbo Speech Engine
+// - Cache em memória + Cache Storage persistente do navegador ('jvx-tts-v1')
+// - Backend dual-provider com CDN Storage ('tts-cache')
+// - Prefetch silencioso dos próximos cards para latência ~0ms
+// ============================================================================
+const CACHE_NAME = 'jvx-tts-v1';
+const memoryAudioCache = new Map<string, string>();
+const inflightCache = new Map<string, Promise<string | null>>();
 let currentAudio: HTMLAudioElement | null = null;
+
+function buildCacheKey(text: string, lang: string, speedKey: string): string {
+  return `https://jvx-tts-cache.local/${encodeURIComponent(lang)}/${speedKey}/${encodeURIComponent(text.toLowerCase())}`;
+}
+
+function normalizeSpeedKey(speed: number): 'slow' | 'normal' | 'fast' {
+  if (speed <= 0.82) return 'slow';
+  if (speed >= 1.15) return 'fast';
+  return 'normal';
+}
 
 function pcm16ToWavBlob(base64Pcm: string, sampleRate = 24000): Blob {
   const binary = atob(base64Pcm);
   const pcmBytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) {
     pcmBytes[i] = binary.charCodeAt(i);
+  }
+
+  // Se já vier com cabeçalho RIFF/WAV
+  if (
+    pcmBytes.length > 12 &&
+    pcmBytes[0] === 0x52 &&
+    pcmBytes[1] === 0x49 &&
+    pcmBytes[2] === 0x46 &&
+    pcmBytes[3] === 0x46
+  ) {
+    return new Blob([pcmBytes], { type: 'audio/wav' });
   }
 
   const wavBuffer = new ArrayBuffer(44 + pcmBytes.length);
@@ -38,53 +66,177 @@ function pcm16ToWavBlob(base64Pcm: string, sampleRate = 24000): Blob {
   return new Blob([wavBuffer], { type: 'audio/wav' });
 }
 
-function fallbackSpeak(text: string, lang = 'en-US'): void {
+function base64ToBlob(base64: string, mimeType: string): Blob {
+  if (mimeType.includes('L16') || mimeType.includes('pcm')) {
+    return pcm16ToWavBlob(base64, 24000);
+  }
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new Blob([bytes], { type: mimeType || 'audio/wav' });
+}
+
+async function readPersistentCache(cacheKey: string): Promise<string | null> {
+  if (typeof window === 'undefined' || !('caches' in window)) return null;
+  try {
+    const cache = await caches.open(CACHE_NAME);
+    const res = await cache.match(cacheKey);
+    if (!res) return null;
+    const blob = await res.blob();
+    if (!blob || blob.size < 100) return null;
+    return URL.createObjectURL(blob);
+  } catch {
+    return null;
+  }
+}
+
+async function writePersistentCache(cacheKey: string, blob: Blob): Promise<void> {
+  if (typeof window === 'undefined' || !('caches' in window)) return;
+  try {
+    const cache = await caches.open(CACHE_NAME);
+    await cache.put(
+      cacheKey,
+      new Response(blob, {
+        headers: {
+          'Content-Type': blob.type || 'audio/wav',
+          'Cache-Control': 'max-age=31536000',
+        },
+      })
+    );
+  } catch {
+    // Quota ou modo privado — segue sem quebrar
+  }
+}
+
+async function resolveAudioUrl(text: string, lang: string, speed: number): Promise<string | null> {
+  const clean = text.trim();
+  if (!clean) return null;
+  const speedKey = normalizeSpeedKey(speed);
+  const cacheKey = buildCacheKey(clean, lang, speedKey);
+
+  // 1) RAM cache
+  const memUrl = memoryAudioCache.get(cacheKey);
+  if (memUrl) return memUrl;
+
+  // 2) Se já existe fetch em voo para o mesmo áudio, reaproveita
+  const inflight = inflightCache.get(cacheKey);
+  if (inflight) return inflight;
+
+  const task = (async () => {
+    try {
+      // 3) Cache Storage persistente do navegador
+      const persistedUrl = await readPersistentCache(cacheKey);
+      if (persistedUrl) {
+        memoryAudioCache.set(cacheKey, persistedUrl);
+        return persistedUrl;
+      }
+
+      // 4) Edge Function ai-tts (com CDN Storage 'tts-cache')
+      const { data, error } = await supabase.functions.invoke('ai-tts', {
+        body: { text: clean, lang, speed },
+      });
+      if (error || !data) throw new Error(error?.message || 'TTS unavailable');
+
+      let blob: Blob | null = null;
+      if (typeof data.audioUrl === 'string' && data.audioUrl) {
+        const res = await fetch(data.audioUrl);
+        if (res.ok) {
+          blob = await res.blob();
+        }
+      } else if (typeof data.audioBase64 === 'string' && data.audioBase64) {
+        blob = base64ToBlob(data.audioBase64, data.mimeType || 'audio/wav');
+      }
+
+      if (!blob || blob.size < 100) return null;
+      const objectUrl = URL.createObjectURL(blob);
+      memoryAudioCache.set(cacheKey, objectUrl);
+      void writePersistentCache(cacheKey, blob);
+      return objectUrl;
+    } catch {
+      return null;
+    } finally {
+      inflightCache.delete(cacheKey);
+    }
+  })();
+
+  inflightCache.set(cacheKey, task);
+  return task;
+}
+
+function fallbackSpeak(text: string, lang = 'en-US', speed = 0.92): void {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
   window.speechSynthesis.cancel();
   const utterance = new SpeechSynthesisUtterance(text);
   utterance.lang = lang;
-  utterance.rate = 0.92;
+  utterance.rate = speed;
   window.speechSynthesis.speak(utterance);
 }
 
-export async function speakText(text: string, lang = 'en-US'): Promise<void> {
-  const clean = text.trim();
-  if (!clean) return;
-
+export function stopCurrentAudio(): void {
   if (currentAudio) {
     currentAudio.pause();
     currentAudio = null;
   }
-
-  const cacheKey = `${lang}:${clean}`;
-  const cachedUrl = audioCache.get(cacheKey);
-  if (cachedUrl) {
-    currentAudio = new Audio(cachedUrl);
-    await currentAudio.play();
-    return;
-  }
-
-  try {
-    const { data, error } = await supabase.functions.invoke('ai-tts', {
-      body: { text: clean },
-    });
-
-    if (error || !data?.audioBase64) {
-      throw new Error(error?.message || 'TTS unavailable');
-    }
-
-    const wavBlob = pcm16ToWavBlob(data.audioBase64, 24000);
-    const url = URL.createObjectURL(wavBlob);
-    audioCache.set(cacheKey, url);
-
-    currentAudio = new Audio(url);
-    await currentAudio.play();
-  } catch {
-    fallbackSpeak(clean, lang);
+  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+    window.speechSynthesis.cancel();
   }
 }
 
-export const speakEnglish = (text: string) => speakText(text, 'en-US');
+export async function speakText(
+  text: string,
+  lang = 'en-US',
+  options?: { speed?: number }
+): Promise<void> {
+  const clean = text.trim();
+  if (!clean) return;
+  const speed = options?.speed ?? 1.0;
+
+  stopCurrentAudio();
+
+  const objectUrl = await resolveAudioUrl(clean, lang, speed);
+  if (objectUrl) {
+    try {
+      const audio = new Audio(objectUrl);
+      if (speed !== 1.0 && speed <= 0.85) {
+        // Suaviza velocidade apenas se o backend tiver servido o áudio normal
+        audio.playbackRate = 1.0;
+      }
+      currentAudio = audio;
+      await audio.play();
+      return;
+    } catch {
+      fallbackSpeak(clean, lang, speed);
+      return;
+    }
+  }
+
+  fallbackSpeak(clean, lang, speed);
+}
+
+export const speakEnglish = (text: string, speed = 1.0) => speakText(text, 'en-US', { speed });
+
+/**
+ * Pré-carrega silenciosamente até 2 áudios por vez em background
+ * para que o próximo card toque com latência ~0ms.
+ */
+export function prefetchAudio(
+  items: Array<{ text: string; lang?: string; speed?: number }>
+): void {
+  const queue = items.filter((i) => i.text?.trim()).slice(0, 8);
+  if (!queue.length) return;
+
+  let index = 0;
+  const runWorker = async () => {
+    while (index < queue.length) {
+      const item = queue[index++];
+      await resolveAudioUrl(item.text, item.lang ?? 'en-US', item.speed ?? 1.0);
+    }
+  };
+
+  void Promise.all([runWorker(), runWorker()]);
+}
 
 // ============================================================================
 // Reconhecimento de Fala (Speaking Practice)
@@ -115,7 +267,11 @@ function startMediaRecorderFallback(params: {
   onEnd: () => void;
   onTranscribing?: (busy: boolean) => void;
 }): SpeechRecognitionHandle | null {
-  if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+  if (
+    typeof navigator === 'undefined' ||
+    !navigator.mediaDevices?.getUserMedia ||
+    typeof MediaRecorder === 'undefined'
+  ) {
     params.onError('Seu navegador não suporta captura de áudio. Use Chrome, Edge ou Safari atualizado.');
     params.onEnd();
     return null;
@@ -228,7 +384,6 @@ export function startSpeechRecognition(params: {
     };
   };
 
-  // Em iOS PWA (standalone), webkitSpeechRecognition pode falhar; usar MediaRecorder + Gemini STT
   const isIosStandalone =
     typeof navigator !== 'undefined' &&
     /iPhone|iPad|iPod/i.test(navigator.userAgent) &&
