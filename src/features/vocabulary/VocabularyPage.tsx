@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
@@ -47,6 +47,30 @@ async function fetchAllVocabWords(): Promise<VocabWord[]> {
   return [...(page1.data ?? []), ...(page2.data ?? [])] as VocabWord[];
 }
 
+function buildSessionWordIds(
+  pool: VocabWord[],
+  progressMap: Map<string, VocabProgressRow>,
+  count: number
+): string[] {
+  const nowMs = Date.now();
+  const due = pool.filter((w) => {
+    const p = progressMap.get(w.id);
+    return p && new Date(p.due_at).getTime() <= nowMs && p.status !== 'active';
+  });
+  const unseen = pool.filter((w) => !progressMap.has(w.id));
+  const fallback = pool.filter((w) => progressMap.get(w.id)?.status !== 'active');
+
+  const picked: string[] = [];
+  const seen = new Set<string>();
+  for (const w of [...due, ...unseen, ...fallback]) {
+    if (seen.has(w.id)) continue;
+    seen.add(w.id);
+    picked.push(w.id);
+    if (picked.length >= count) break;
+  }
+  return picked;
+}
+
 export function VocabularyPage() {
   const { user } = useAuth();
   const queryClient = useQueryClient();
@@ -55,6 +79,7 @@ export function VocabularyPage() {
   const [dailyGoal, setDailyGoal] = useState<10 | 15 | 20>(10);
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
   const [sessionCategoryId, setSessionCategoryId] = useState<string | null>(null);
+  const [sessionWordIds, setSessionWordIds] = useState<string[]>([]);
   const [sessionKey, setSessionKey] = useState(0);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | VocabStatus | 'new'>('all');
@@ -155,31 +180,29 @@ export function VocabularyPage() {
     return { active, passive, unknown, dueNow, coverage, remaining, monthsLeft };
   }, [progressRows, words.length, dailyGoal]);
 
-  const sessionWords = useMemo(() => {
-    const nowMs = Date.now();
-    const pool = sessionCategoryId
-      ? words.filter((w) => w.category_id === sessionCategoryId)
-      : words;
+  const wordsById = useMemo(() => {
+    const map = new Map<string, VocabWord>();
+    for (const w of words) map.set(w.id, w);
+    return map;
+  }, [words]);
 
-    const due = pool.filter((w) => {
-      const p = progressMap.get(w.id);
-      return p && new Date(p.due_at).getTime() <= nowMs && p.status !== 'active';
-    });
-    const unseen = pool.filter((w) => !progressMap.has(w.id));
-    const fallback = pool.filter((w) => progressMap.get(w.id)?.status !== 'active');
+  const activeSessionWords = useMemo(() => {
+    return sessionWordIds
+      .map((id) => wordsById.get(id))
+      .filter((w): w is VocabWord => Boolean(w));
+  }, [sessionWordIds, wordsById]);
 
-    const picked: VocabWord[] = [];
-    const seen = new Set<string>();
-    for (const w of [...due, ...unseen, ...fallback]) {
-      if (seen.has(w.id)) continue;
-      seen.add(w.id);
-      picked.push(w);
-      if (picked.length >= dailyGoal) break;
+  useEffect(() => {
+    if (tab === 'session' && sessionWordIds.length === 0 && words.length > 0) {
+      const pool = sessionCategoryId
+        ? words.filter((w) => w.category_id === sessionCategoryId)
+        : words;
+      setSessionWordIds(buildSessionWordIds(pool, progressMap, dailyGoal));
     }
-    return picked;
-  }, [words, progressMap, sessionCategoryId, dailyGoal]);
+  }, [tab, sessionWordIds.length, words, sessionCategoryId, progressMap, dailyGoal]);
 
   const selectedCategory = categories.find((c) => c.id === selectedCategoryId) ?? null;
+  const sessionCategory = categories.find((c) => c.id === sessionCategoryId) ?? null;
 
   const filteredCategoryWords = useMemo(() => {
     if (!selectedCategoryId) return [];
@@ -224,10 +247,15 @@ export function VocabularyPage() {
       .upsert({ student_id: user.id, ...row, updated_at: nowIso }, { onConflict: 'student_id,word_id' });
   };
 
-  const handleStartSession = (catId: string | null) => {
+  const handleStartSession = (catId: string | null, goalOverride?: 10 | 15 | 20) => {
+    const goal = goalOverride ?? dailyGoal;
+    if (goalOverride) setDailyGoal(goalOverride);
+    const pool = catId ? words.filter((w) => w.category_id === catId) : words;
+    setSessionWordIds(buildSessionWordIds(pool, progressMap, goal));
     setSessionCategoryId(catId);
     setSessionKey((k) => k + 1);
     setTab('session');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handlePlayWord = async (w: VocabWord) => {
@@ -245,121 +273,165 @@ export function VocabularyPage() {
   const isLoading = loadingCats || loadingWords;
 
   return (
-    <PageContainer className="space-y-6">
-      <PageHeader
-        eyebrow="Método Paul Nation · Oxford 3000 + Longman 3000 + AWL"
-        title="Vocabulário 2000 — Domínio Ativo"
-        subtitle="As 2.000 palavras e phrasal verbs que cobrem ~95% do inglês falado com áudio neural, repetição espaçada e prática de fala."
-        icon={<BookOpenCheck className="h-6 w-6 text-[#D4AF37]" />}
-        actions={
-          <PrimaryButton onClick={() => handleStartSession(null)}>
-            <Play className="h-4 w-4" />
-            Iniciar sessão ({dailyGoal} palavras)
-          </PrimaryButton>
-        }
-      />
-
-      {/* Hero de Cobertura 0% -> 95% */}
-      <ContentCard variant="highlight" className="p-5 sm:p-6 space-y-5">
-        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-          <div className="space-y-1">
-            <span className="text-xs font-bold uppercase tracking-wider text-[#D4AF37]">
-              Cobertura estimada do inglês falado
-            </span>
-            <div className="flex items-baseline gap-3">
-              <span className="jvx-heading text-4xl font-extrabold text-[#D4AF37]">
-                {stats.coverage}%
-              </span>
-              <span className="text-sm text-slate-500 dark:text-slate-300">
-                de 95% · <strong>{stats.active}</strong> / {words.length || 2000} dominadas
-              </span>
-            </div>
+    <PageContainer className="space-y-4 sm:space-y-6">
+      {tab === 'session' ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 dark:border-[#1F4E79]/50 bg-white/90 dark:bg-[#0B1F3B]/90 px-3 py-2.5 backdrop-blur">
+          <div className="flex items-center gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={() => setTab('categories')}
+              className="inline-flex items-center gap-1 rounded-xl bg-slate-100 dark:bg-[#06152B] px-2.5 py-1.5 text-xs font-bold text-[#0B1F3B] dark:text-slate-100 hover:bg-slate-200 dark:hover:bg-[#1F4E79]/40 transition shrink-0"
+            >
+              <ArrowLeft className="h-3.5 w-3.5 text-[#D4AF37]" />
+              <span>Voltar</span>
+            </button>
+            <StatusBadge
+              tone="gold"
+              label={sessionCategory ? sessionCategory.title : 'Todas as 2.000'}
+            />
           </div>
 
-          <div className="flex items-center gap-2">
-            <span className="text-xs text-slate-400">Meta diária:</span>
+          <div className="flex items-center gap-1 shrink-0">
+            <span className="hidden sm:inline text-[11px] text-slate-400 mr-1">Meta:</span>
             {([10, 15, 20] as const).map((g) => (
               <button
                 key={g}
                 type="button"
-                onClick={() => setDailyGoal(g)}
-                className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                onClick={() => handleStartSession(sessionCategoryId, g)}
+                className={`rounded-lg px-2.5 py-1 text-xs font-bold transition ${
                   dailyGoal === g
                     ? 'bg-[#D4AF37] text-[#0B1F3B]'
-                    : 'bg-slate-200 dark:bg-[#06152B] text-slate-600 dark:text-slate-300 hover:bg-[#1F4E79]/40'
+                    : 'bg-slate-100 dark:bg-[#06152B] text-slate-600 dark:text-slate-300 hover:bg-[#1F4E79]/40'
                 }`}
               >
-                {g}/dia
+                {g}
               </button>
             ))}
           </div>
         </div>
+      ) : (
+        <>
+          <PageHeader
+            eyebrow="Método Paul Nation · Oxford 3000 + Longman 3000 + AWL"
+            title="Vocabulário 2000 — Domínio Ativo"
+            subtitle="As 2.000 palavras e phrasal verbs que cobrem ~95% do inglês falado com áudio neural, repetição espaçada e prática de fala."
+            icon={<BookOpenCheck className="h-6 w-6 text-[#D4AF37]" />}
+            actions={
+              <PrimaryButton onClick={() => handleStartSession(null)}>
+                <Play className="h-4 w-4" />
+                Iniciar sessão ({dailyGoal} palavras)
+              </PrimaryButton>
+            }
+          />
 
-        <ProgressIndicator
-          value={(stats.coverage / 95) * 100}
-          label={`Projeção: ${stats.monthsLeft === 0 ? 'ciclo completo!' : `~${stats.monthsLeft} meses no ritmo de ${dailyGoal}/dia`}`}
-          tone="gold"
-        />
+          {/* Hero de Cobertura 0% -> 95% */}
+          <ContentCard variant="highlight" className="p-5 sm:p-6 space-y-5">
+            <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+              <div className="space-y-1">
+                <span className="text-xs font-bold uppercase tracking-wider text-[#D4AF37]">
+                  Cobertura estimada do inglês falado
+                </span>
+                <div className="flex items-baseline gap-3">
+                  <span className="jvx-heading text-4xl font-extrabold text-[#D4AF37]">
+                    {stats.coverage}%
+                  </span>
+                  <span className="text-sm text-slate-500 dark:text-slate-300">
+                    de 95% · <strong>{stats.active}</strong> / {words.length || 2000} dominadas
+                  </span>
+                </div>
+              </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
-          <div className="rounded-xl bg-white/70 dark:bg-[#06152B]/80 border border-slate-200 dark:border-[#1F4E79]/40 p-3">
-            <span className="text-[11px] font-semibold text-[#22C9A4]">✓ Ativas (Domino)</span>
-            <p className="text-xl font-bold text-[#0B1F3B] dark:text-white mt-0.5">{stats.active}</p>
-          </div>
-          <div className="rounded-xl bg-white/70 dark:bg-[#06152B]/80 border border-slate-200 dark:border-[#1F4E79]/40 p-3">
-            <span className="text-[11px] font-semibold text-amber-400">■ Passivas (Conheço)</span>
-            <p className="text-xl font-bold text-[#0B1F3B] dark:text-white mt-0.5">{stats.passive}</p>
-          </div>
-          <div className="rounded-xl bg-white/70 dark:bg-[#06152B]/80 border border-slate-200 dark:border-[#1F4E79]/40 p-3">
-            <span className="text-[11px] font-semibold text-rose-400">✗ Em aprendizado</span>
-            <p className="text-xl font-bold text-[#0B1F3B] dark:text-white mt-0.5">{stats.unknown}</p>
-          </div>
-          <div className="rounded-xl bg-white/70 dark:bg-[#06152B]/80 border border-slate-200 dark:border-[#1F4E79]/40 p-3">
-            <span className="text-[11px] font-semibold text-blue-400">Revisões hoje</span>
-            <p className="text-xl font-bold text-[#0B1F3B] dark:text-white mt-0.5">{stats.dueNow}</p>
-          </div>
-        </div>
-      </ContentCard>
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-slate-400">Meta diária:</span>
+                {([10, 15, 20] as const).map((g) => (
+                  <button
+                    key={g}
+                    type="button"
+                    onClick={() => setDailyGoal(g)}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                      dailyGoal === g
+                        ? 'bg-[#D4AF37] text-[#0B1F3B]'
+                        : 'bg-slate-200 dark:bg-[#06152B] text-slate-600 dark:text-slate-300 hover:bg-[#1F4E79]/40'
+                    }`}
+                  >
+                    {g}/dia
+                  </button>
+                ))}
+              </div>
+            </div>
 
-      {/* Tabs */}
-      <div className="flex flex-wrap gap-2 border-b border-slate-200 dark:border-[#1F4E79]/40 pb-2">
-        <button
-          type="button"
-          onClick={() => setTab('categories')}
-          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
-            tab === 'categories'
-              ? 'bg-[#D4AF37] text-[#0B1F3B]'
-              : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-[#1F4E79]/30'
-          }`}
-        >
-          <FolderKanban className="h-4 w-4" />
-          25 Categorias & Triagem
-        </button>
-        <button
-          type="button"
-          onClick={() => setTab('session')}
-          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
-            tab === 'session'
-              ? 'bg-[#D4AF37] text-[#0B1F3B]'
-              : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-[#1F4E79]/30'
-          }`}
-        >
-          <Flame className="h-4 w-4" />
-          Sessão Diária (4 Pilares)
-        </button>
-        <button
-          type="button"
-          onClick={() => setTab('history')}
-          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
-            tab === 'history'
-              ? 'bg-[#D4AF37] text-[#0B1F3B]'
-              : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-[#1F4E79]/30'
-          }`}
-        >
-          <CalendarClock className="h-4 w-4" />
-          Revisões & Frases IA ({sentences.length})
-        </button>
-      </div>
+            <ProgressIndicator
+              value={(stats.coverage / 95) * 100}
+              label={`Projeção: ${stats.monthsLeft === 0 ? 'ciclo completo!' : `~${stats.monthsLeft} meses no ritmo de ${dailyGoal}/dia`}`}
+              tone="gold"
+            />
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
+              <div className="rounded-xl bg-white/70 dark:bg-[#06152B]/80 border border-slate-200 dark:border-[#1F4E79]/40 p-3">
+                <span className="text-[11px] font-semibold text-[#22C9A4]">✓ Ativas (Domino)</span>
+                <p className="text-xl font-bold text-[#0B1F3B] dark:text-white mt-0.5">{stats.active}</p>
+              </div>
+              <div className="rounded-xl bg-white/70 dark:bg-[#06152B]/80 border border-slate-200 dark:border-[#1F4E79]/40 p-3">
+                <span className="text-[11px] font-semibold text-amber-400">■ Passivas (Conheço)</span>
+                <p className="text-xl font-bold text-[#0B1F3B] dark:text-white mt-0.5">{stats.passive}</p>
+              </div>
+              <div className="rounded-xl bg-white/70 dark:bg-[#06152B]/80 border border-slate-200 dark:border-[#1F4E79]/40 p-3">
+                <span className="text-[11px] font-semibold text-rose-400">✗ Em aprendizado</span>
+                <p className="text-xl font-bold text-[#0B1F3B] dark:text-white mt-0.5">{stats.unknown}</p>
+              </div>
+              <div className="rounded-xl bg-white/70 dark:bg-[#06152B]/80 border border-slate-200 dark:border-[#1F4E79]/40 p-3">
+                <span className="text-[11px] font-semibold text-blue-400">Revisões hoje</span>
+                <p className="text-xl font-bold text-[#0B1F3B] dark:text-white mt-0.5">{stats.dueNow}</p>
+              </div>
+            </div>
+          </ContentCard>
+
+          {/* Tabs */}
+          <div className="flex flex-wrap gap-2 border-b border-slate-200 dark:border-[#1F4E79]/40 pb-2">
+            <button
+              type="button"
+              onClick={() => setTab('categories')}
+              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
+                tab === 'categories'
+                  ? 'bg-[#D4AF37] text-[#0B1F3B]'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-[#1F4E79]/30'
+              }`}
+            >
+              <FolderKanban className="h-4 w-4" />
+              25 Categorias & Triagem
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (sessionWordIds.length === 0) {
+                  handleStartSession(sessionCategoryId);
+                } else {
+                  setTab('session');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }
+              }}
+              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
+                'text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-[#1F4E79]/30'
+              }`}
+            >
+              <Flame className="h-4 w-4" />
+              Sessão Diária (4 Pilares)
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab('history')}
+              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
+                tab === 'history'
+                  ? 'bg-[#D4AF37] text-[#0B1F3B]'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-[#1F4E79]/30'
+              }`}
+            >
+              <CalendarClock className="h-4 w-4" />
+              Revisões & Frases IA ({sentences.length})
+            </button>
+          </div>
+        </>
+      )}
 
       {isLoading ? (
         <div className="py-12 flex items-center justify-center gap-2 text-sm text-slate-400">
@@ -370,7 +442,7 @@ export function VocabularyPage() {
         <DailySessionView
           key={sessionKey}
           studentId={user.id}
-          sessionWords={sessionWords}
+          sessionWords={activeSessionWords}
           allWordsPool={words}
           progressMap={progressMap}
           cefrLevel={enrollment?.estimated_cefr_level ?? 'A2'}

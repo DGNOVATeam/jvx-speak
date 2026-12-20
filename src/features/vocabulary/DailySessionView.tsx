@@ -1,8 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Eye,
   EyeOff,
+  FastForward,
   Flame,
   Headphones,
   Loader2,
@@ -165,6 +168,25 @@ export function DailySessionView({
     setMicError(null);
   };
 
+  const goToPrevWord = () => {
+    if (idx <= 0) return;
+    resetCardState();
+    setIdx((i) => i - 1);
+    setPhase('study');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const skipToNextWord = () => {
+    resetCardState();
+    if (idx + 1 >= sessionWords.length) {
+      setPhase(targetThreeWords.length >= 2 ? 'sentence' : 'done');
+    } else {
+      setIdx((i) => i + 1);
+      setPhase('study');
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const registerChallengeResult = (ok: boolean) => {
     setChallengeResult(ok ? 'correct' : 'wrong');
     if (ok) {
@@ -250,6 +272,7 @@ export function DailySessionView({
       setIdx((i) => i + 1);
       setPhase('study');
     }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleEvaluateSentence = async () => {
@@ -463,27 +486,56 @@ export function DailySessionView({
         </div>
       </div>
 
-      {/* Progresso linear */}
-      <div className="h-2 rounded-full bg-slate-200 dark:bg-[#0B1F3B] overflow-hidden">
-        <div
-          className="h-full bg-gradient-to-r from-[#D4AF37] to-[#22C9A4] transition-all duration-300"
-          style={{ width: `${Math.round(((idx + 1) / sessionWords.length) * 100)}%` }}
-        />
+      {/* Progresso linear + indicador 2 etapas */}
+      <div className="space-y-2">
+        <div className="h-2 rounded-full bg-slate-200 dark:bg-[#0B1F3B] overflow-hidden">
+          <div
+            className="h-full bg-gradient-to-r from-[#D4AF37] to-[#22C9A4] transition-all duration-300"
+            style={{ width: `${Math.round(((idx + 1) / sessionWords.length) * 100)}%` }}
+          />
+        </div>
+        <div className="flex items-center justify-center gap-2 text-[11px] font-semibold">
+          <span
+            className={
+              phase === 'study'
+                ? 'text-[#D4AF37]'
+                : 'text-slate-400'
+            }
+          >
+            1. Estudar cartão
+          </span>
+          <span className="text-slate-400">→</span>
+          <span
+            className={
+              phase === 'challenge'
+                ? 'text-[#22C9A4]'
+                : 'text-slate-400'
+            }
+          >
+            2. Praticar e avançar
+          </span>
+        </div>
       </div>
 
+      {idx === 0 && phase === 'study' && (
+        <div className="rounded-xl border border-[#D4AF37]/30 bg-[#D4AF37]/10 px-3.5 py-2 text-xs text-[#0B1F3B] dark:text-slate-200 leading-relaxed">
+          <strong className="text-[#D4AF37]">Como usar:</strong> ouça a palavra, revele o significado se precisar e toque em <strong>Praticar e avançar</strong> (ou <strong>Próxima</strong> para ir direto à segunda).
+        </div>
+      )}
+
       {phase === 'study' && (
-        <ContentCard variant="elevated" className="p-6 sm:p-8 space-y-6">
-          <div className="text-center space-y-2">
+        <ContentCard variant="elevated" className="p-4 sm:p-7 space-y-4 sm:space-y-5">
+          <div className="text-center space-y-1.5 sm:space-y-2">
             <span className="text-xs font-semibold uppercase tracking-widest text-[#D4AF37]">
               {currentWord.part_of_speech.replace('_', ' ')} · Rank #{currentWord.frequency_rank}
             </span>
-            <h2 className="jvx-heading text-4xl sm:text-5xl font-extrabold text-[#0B1F3B] dark:text-white tracking-tight">
+            <h2 className="jvx-heading text-3xl sm:text-5xl font-extrabold text-[#0B1F3B] dark:text-white tracking-tight">
               {currentWord.word}
             </h2>
             {currentWord.ipa && (
               <p className="text-sm font-mono text-slate-400">{currentWord.ipa}</p>
             )}
-            <div className="flex items-center justify-center gap-2 pt-3">
+            <div className="flex items-center justify-center gap-2 pt-2">
               <PrimaryButton
                 size="sm"
                 onClick={() => void playAudio(currentWord.word, `w-${currentWord.id}`, 1.0)}
@@ -501,7 +553,7 @@ export function DailySessionView({
             </div>
           </div>
 
-          <div className="rounded-xl border border-slate-200 dark:border-[#1F4E79]/60 bg-slate-50 dark:bg-[#06152B] p-4 space-y-2">
+          <div className="rounded-xl border border-slate-200 dark:border-[#1F4E79]/60 bg-slate-50 dark:bg-[#06152B] p-3.5 sm:p-4 space-y-1.5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
                 Significado em Português
@@ -528,13 +580,13 @@ export function DailySessionView({
               </div>
             ) : (
               <p className="text-sm text-slate-400 italic">
-                Tente lembrar o significado antes de clicar em "Revelar".
+                Tente lembrar o significado antes de clicar em &ldquo;Revelar&rdquo;.
               </p>
             )}
           </div>
 
           {currentWord.example_en && (
-            <div className="rounded-xl border border-slate-200 dark:border-[#1F4E79]/50 p-4 space-y-2">
+            <div className="rounded-xl border border-slate-200 dark:border-[#1F4E79]/50 p-3.5 sm:p-4 space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold uppercase tracking-wider text-[#22C9A4]">
                   Frase de contexto
@@ -576,23 +628,56 @@ export function DailySessionView({
             </div>
           )}
 
-          <div className="flex justify-end">
+          <div className="space-y-2.5 pt-1">
             <PrimaryButton
+              className="w-full justify-center"
               onClick={() => {
                 setPhase('challenge');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
                 if (challengeMode === 'listening') {
                   void playAudio(currentWord.word, `ls-${currentWord.id}`, 1.0);
                 }
               }}
             >
-              Ir para micro-desafio →
+              {idx + 1 >= sessionWords.length
+                ? 'Praticar e finalizar'
+                : `Praticar e avançar (${idx + 1}/${sessionWords.length})`}
+              <ChevronRight className="h-4 w-4" />
             </PrimaryButton>
+
+            <div className="grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                disabled={idx === 0}
+                onClick={goToPrevWord}
+                className="inline-flex items-center justify-center gap-1 rounded-xl border border-slate-200 dark:border-[#1F4E79]/50 bg-slate-50 dark:bg-[#06152B] px-2.5 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 disabled:opacity-40 hover:border-[#D4AF37] transition"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+                Anterior
+              </button>
+              <button
+                type="button"
+                disabled={savingSrs}
+                onClick={() => void handleSaveSrs(4)}
+                className="inline-flex items-center justify-center gap-1 rounded-xl border border-[#22C9A4]/50 bg-[#22C9A4]/15 px-2.5 py-2 text-xs font-bold text-[#22C9A4] disabled:opacity-50 hover:bg-[#22C9A4]/25 transition"
+              >
+                Já domino ✓
+              </button>
+              <button
+                type="button"
+                onClick={skipToNextWord}
+                className="inline-flex items-center justify-center gap-1 rounded-xl border border-slate-200 dark:border-[#1F4E79]/50 bg-slate-50 dark:bg-[#06152B] px-2.5 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:border-[#D4AF37] transition"
+              >
+                Próxima
+                <FastForward className="h-3.5 w-3.5" />
+              </button>
+            </div>
           </div>
         </ContentCard>
       )}
 
       {phase === 'challenge' && (
-        <ContentCard variant="elevated" className="p-6 sm:p-8 space-y-6">
+        <ContentCard variant="elevated" className="p-4 sm:p-7 space-y-5">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <StatusBadge
               tone={challengeMode === 'speaking' ? 'gold' : challengeMode === 'listening' ? 'info' : 'success'}
@@ -604,13 +689,24 @@ export function DailySessionView({
                     : 'Contexto Real (Entendimento)'
               }
             />
-            <button
-              type="button"
-              onClick={() => setPhase('study')}
-              className="text-xs font-medium text-slate-400 hover:text-white"
-            >
-              ← Voltar ao cartão
-            </button>
+            <div className="flex items-center gap-3">
+              {idx > 0 && (
+                <button
+                  type="button"
+                  onClick={goToPrevWord}
+                  className="text-xs font-medium text-slate-400 hover:text-white"
+                >
+                  ← Anterior
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setPhase('study')}
+                className="text-xs font-medium text-slate-400 hover:text-white"
+              >
+                ← Voltar ao cartão
+              </button>
+            </div>
           </div>
 
           {challengeMode === 'listening' && (
@@ -750,10 +846,22 @@ export function DailySessionView({
             </div>
           )}
 
-          {/* Avaliação SRS (sempre visível após desafio ou para avançar rápido) */}
-          <div className="pt-4 border-t border-slate-200 dark:border-[#1F4E79]/40 space-y-2">
-            <p className="text-xs font-semibold uppercase tracking-wider text-slate-400 text-center">
-              Como foi sua memória? (Agenda a próxima revisão SRS)
+          {/* Botão explícito de avançar + avaliação SRS */}
+          <div className="pt-4 border-t border-slate-200 dark:border-[#1F4E79]/40 space-y-3">
+            <PrimaryButton
+              className="w-full justify-center"
+              disabled={savingSrs}
+              onClick={() =>
+                void handleSaveSrs(
+                  challengeResult === 'correct' ? 3 : challengeResult === 'wrong' ? 0 : 2
+                )
+              }
+            >
+              {idx + 1 >= sessionWords.length ? 'Ir para o desafio final' : 'Próxima palavra'}
+              <ChevronRight className="h-4 w-4" />
+            </PrimaryButton>
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 text-center">
+              Ou escolha como foi sua memória (salva e avança):
             </p>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               <button
