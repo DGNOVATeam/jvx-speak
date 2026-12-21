@@ -1,8 +1,12 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  ArrowRight,
   Award,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Flame,
   Lock,
   Sparkles,
@@ -16,6 +20,7 @@ import { useAuth } from '@/features/auth/AuthContext';
 interface GoalsAndAchievementsPanelProps {
   masteredCount: number;
   cefrLevel: string;
+  compact?: boolean;
 }
 
 export function GoalsPage() {
@@ -71,10 +76,12 @@ export function GoalsPage() {
 export function GoalsAndAchievementsPanel({
   masteredCount,
   cefrLevel,
+  compact = false,
 }: GoalsAndAchievementsPanelProps) {
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const [savingGoal, setSavingGoal] = useState(false);
+  const [expanded, setExpanded] = useState(false);
 
   const { data: prefs } = useQuery({
     queryKey: ['student-prefs-goal', user?.id],
@@ -272,7 +279,7 @@ export function GoalsAndAchievementsPanel({
 
   const unlockedCount = achievements.filter((a) => a.unlocked).length;
 
-  return (
+  const detailsGrid = (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
       {/* Left: Meta Diária & Desafios */}
       <div className="lg:col-span-6 rounded-2xl border border-slate-200 dark:border-[#1F4E79]/40 bg-white dark:bg-[#0B1F3B] p-5 space-y-4">
@@ -403,4 +410,83 @@ export function GoalsAndAchievementsPanel({
       </div>
     </div>
   );
+
+  if (compact) {
+    return (
+      <div className="space-y-3">
+        <div className="rounded-2xl border border-slate-200 dark:border-[#1F4E79]/40 bg-white dark:bg-[#0B1F3B] p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <Target className="h-4 w-4 text-[#D4AF37] shrink-0" />
+              <span className="text-sm font-bold text-[#0B1F3B] dark:text-white truncate">
+                Meta Diária: {todayMinutes}/{dailyGoal} min
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-bold text-amber-400">
+                <Flame className="h-3 w-3" /> {streakDays}d
+              </span>
+              <span className="inline-flex items-center gap-1 rounded-full bg-[#D4AF37]/20 px-2 py-0.5 text-[11px] font-bold text-[#D4AF37]">
+                <Zap className="h-3 w-3" /> {totalXp} XP
+              </span>
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-bold text-emerald-400">
+                <Trophy className="h-3 w-3" /> {unlockedCount}/{achievements.length}
+              </span>
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="h-2 w-full rounded-full bg-slate-100 dark:bg-[#06152B] overflow-hidden">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-[#D4AF37] to-emerald-400 transition-all duration-500"
+                style={{ width: `${Math.max(4, goalPct)}%` }}
+              />
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+              <span>{goalPct}% concluído hoje</span>
+              <div className="flex items-center gap-1">
+                <span>Meta:</span>
+                {[10, 20, 30, 45].map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    disabled={savingGoal}
+                    onClick={() => handleUpdateGoal(m)}
+                    className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold transition ${
+                      dailyGoal === m
+                        ? 'bg-[#D4AF37] text-[#0B1F3B]'
+                        : 'bg-slate-100 dark:bg-[#06152B] text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {m}m
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-100 dark:border-[#1F4E79]/30">
+            <button
+              type="button"
+              onClick={() => setExpanded((e) => !e)}
+              className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-[#D4AF37] transition"
+            >
+              {expanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+              {expanded ? 'Ocultar detalhes' : 'Ver desafios e troféus'}
+            </button>
+            <Link
+              to="/goals"
+              className="inline-flex items-center gap-1 text-xs font-bold text-[#D4AF37] hover:underline"
+            >
+              Abrir painel completo <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+          </div>
+        </div>
+
+        {expanded && detailsGrid}
+      </div>
+    );
+  }
+
+  return detailsGrid;
 }

@@ -100,6 +100,14 @@ interface WordLookup {
 const LEVELS = ['ALL', 'A1', 'A2', 'B1', 'B2', 'C1', 'C2'] as const;
 const SPEEDS = [0.75, 0.85, 1.0, 1.15, 1.25] as const;
 
+function normalizeAudioUrl(raw: string): string {
+  return raw
+    .replace(/&amp;/g, '&')
+    .trim()
+    .replace(/^http:\/\//i, 'https://')
+    .replace(/\/proto\/http\//i, '/proto/https/');
+}
+
 function formatTime(sec: number): string {
   if (!Number.isFinite(sec) || sec <= 0) return '0:00';
   const total = Math.floor(sec);
@@ -132,8 +140,11 @@ export function PodcastsPage() {
 
   // Player state
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const playerRef = useRef<HTMLDivElement | null>(null);
   const lastSavedPosRef = useRef(0);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [audioLoading, setAudioLoading] = useState(false);
+  const [audioError, setAudioError] = useState<string | null>(null);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [speed, setSpeed] = useState<number>(1.0);
@@ -251,7 +262,7 @@ export function PodcastsPage() {
     }
   };
 
-  const openEpisode = (ep: EpisodeRow) => {
+  const openEpisode = (ep: EpisodeRow, shouldScroll = false) => {
     setActiveEpisode(ep);
     setStudyTab('warmup');
     setStudyGuide(ep.study_guide ?? null);
@@ -261,11 +272,18 @@ export function PodcastsPage() {
     setLoopA(null);
     setLoopB(null);
     setIsPlaying(false);
+    setAudioLoading(false);
+    setAudioError(null);
     const saved = progressMap.get(ep.id);
     setNotes(saved?.notes ?? '');
     lastSavedPosRef.current = saved?.position_seconds ?? 0;
     setCurrentTime(saved?.position_seconds ?? 0);
     setDuration(ep.duration_seconds || saved?.duration_seconds || 0);
+    if (shouldScroll) {
+      window.setTimeout(() => {
+        playerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 60);
+    }
 
     // Carregar/gerar guia de estudo IA em background se ainda não existir
     if (!ep.study_guide) {
@@ -361,7 +379,21 @@ export function PodcastsPage() {
     const el = audioRef.current;
     if (!el) return;
     if (el.paused) {
-      void el.play().then(() => setIsPlaying(true)).catch(() => setIsPlaying(false));
+      setAudioError(null);
+      setAudioLoading(true);
+      void el
+        .play()
+        .then(() => {
+          setIsPlaying(true);
+          setAudioLoading(false);
+        })
+        .catch(() => {
+          setIsPlaying(false);
+          setAudioLoading(false);
+          setAudioError(
+            'Seu navegador bloqueou ou não conseguiu reproduzir este áudio. Tente novamente ou abra o áudio direto.'
+          );
+        });
     } else {
       el.pause();
       setIsPlaying(false);
@@ -448,6 +480,8 @@ export function PodcastsPage() {
   };
 
   const interactiveText = transcriptText || activeEpisode?.description || '';
+  const safeAudioUrl = activeEpisode ? normalizeAudioUrl(activeEpisode.audio_url) : '';
+  const isCompleted = activeEpisode ? Boolean(progressMap.get(activeEpisode.id)?.completed) : false;
 
   return (
     <PageContainer className="space-y-6">
@@ -675,8 +709,12 @@ export function PodcastsPage() {
             </ContentCard>
           ) : (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-              {/* Lista de episódios */}
-              <div className="lg:col-span-4 space-y-2 max-h-[680px] overflow-y-auto pr-1">
+              {/* Lista de episódios (no mobile fica abaixo do player) */}
+              <div className="order-2 lg:order-1 lg:col-span-4 space-y-2">
+                <p className="text-xs font-bold uppercase tracking-wider text-slate-400 px-1">
+                  Episódios ({episodes.length})
+                </p>
+                <div className="space-y-2 max-h-72 lg:max-h-[680px] overflow-y-auto pr-1">
                 {episodes.map((ep) => {
                   const prog = progressMap.get(ep.id);
                   const active = activeEpisode?.id === ep.id;
@@ -684,7 +722,7 @@ export function PodcastsPage() {
                     <button
                       key={ep.id}
                       type="button"
-                      onClick={() => openEpisode(ep)}
+                      onClick={() => openEpisode(ep, true)}
                       className={`w-full text-left rounded-xl border p-3 transition space-y-1 ${
                         active
                           ? 'border-[#D4AF37] bg-[#D4AF37]/10'
@@ -709,13 +747,14 @@ export function PodcastsPage() {
                     </button>
                   );
                 })}
+                </div>
               </div>
 
-              {/* Player + Companheiro IA */}
-              <div className="lg:col-span-8 space-y-4">
+              {/* Player + Companheiro IA (no mobile aparece primeiro) */}
+              <div ref={playerRef} className="order-1 lg:order-2 lg:col-span-8 space-y-4 scroll-mt-4">
                 {activeEpisode && (
                   <>
-                    <ContentCard variant="highlight" className="p-5 space-y-4">
+                    <ContentCard variant="highlight" className="p-4 sm:p-5 space-y-4">
                       <div className="flex items-start justify-between gap-3">
                         <div className="space-y-1 min-w-0">
                           <span className="text-[11px] font-bold uppercase tracking-wider text-[#D4AF37]">
@@ -727,16 +766,27 @@ export function PodcastsPage() {
                         </div>
                         <button
                           type="button"
-                          onClick={() => void persistProgress(activeEpisode, currentTime, duration, { completed: true })}
-                          className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-[#22C9A4]/40 bg-[#22C9A4]/10 px-2.5 py-1.5 text-[11px] font-bold text-[#22C9A4] hover:bg-[#22C9A4]/20"
+                          onClick={() =>
+                            void persistProgress(activeEpisode, currentTime, duration, {
+                              completed: !isCompleted,
+                            })
+                          }
+                          className={`shrink-0 inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition ${
+                            isCompleted
+                              ? 'border-[#22C9A4]/60 bg-[#22C9A4]/20 text-[#22C9A4] hover:bg-[#22C9A4]/30'
+                              : 'border-slate-300 dark:border-[#1F4E79]/60 bg-slate-100 dark:bg-[#06152B] text-slate-600 dark:text-slate-300 hover:border-[#22C9A4] hover:text-[#22C9A4]'
+                          }`}
                         >
-                          <CheckCircle2 className="h-3.5 w-3.5" /> Concluído
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          {isCompleted ? 'Ouvido' : 'Marcar ouvido'}
                         </button>
                       </div>
 
                       <audio
+                        key={activeEpisode.id}
                         ref={audioRef}
-                        src={activeEpisode.audio_url}
+                        src={safeAudioUrl}
+                        playsInline
                         preload="metadata"
                         onLoadedMetadata={(e) => {
                           const el = e.currentTarget;
@@ -746,6 +796,21 @@ export function PodcastsPage() {
                           if (savedPos > 5 && savedPos < (el.duration || 0) - 10) {
                             el.currentTime = savedPos;
                           }
+                        }}
+                        onPlaying={() => {
+                          setIsPlaying(true);
+                          setAudioLoading(false);
+                          setAudioError(null);
+                        }}
+                        onPause={() => setIsPlaying(false)}
+                        onWaiting={() => setAudioLoading(true)}
+                        onCanPlay={() => setAudioLoading(false)}
+                        onError={() => {
+                          setIsPlaying(false);
+                          setAudioLoading(false);
+                          setAudioError(
+                            'Não foi possível carregar o áudio diretamente. Tente novamente ou abra o link direto.'
+                          );
                         }}
                         onTimeUpdate={handleTimeUpdate}
                         onEnded={() => {
@@ -781,8 +846,14 @@ export function PodcastsPage() {
                             <RotateCcw className="h-4 w-4" /> -10s
                           </SecondaryButton>
                           <PrimaryButton onClick={togglePlay}>
-                            {isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
-                            {isPlaying ? 'Pausar' : 'Ouvir episódio'}
+                            {audioLoading ? (
+                              <Loader2 className="h-4 w-4 animate-spin" />
+                            ) : isPlaying ? (
+                              <Pause className="h-4 w-4" />
+                            ) : (
+                              <Play className="h-4 w-4" />
+                            )}
+                            {audioLoading ? 'Carregando...' : isPlaying ? 'Pausar' : 'Ouvir episódio'}
                           </PrimaryButton>
                           <SecondaryButton size="sm" onClick={() => seekRelative(10)} aria-label="Avançar 10s">
                             +10s <RotateCw className="h-4 w-4" />
@@ -806,6 +877,33 @@ export function PodcastsPage() {
                           ))}
                         </div>
                       </div>
+
+                      {audioError && (
+                        <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 text-xs text-rose-300 flex flex-wrap items-center justify-between gap-2">
+                          <span>{audioError}</span>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setAudioError(null);
+                                audioRef.current?.load();
+                                togglePlay();
+                              }}
+                              className="rounded-lg bg-rose-500/20 px-2.5 py-1 font-bold text-rose-200 hover:bg-rose-500/30"
+                            >
+                              Tentar novamente
+                            </button>
+                            <a
+                              href={safeAudioUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 rounded-lg border border-[#D4AF37]/50 px-2.5 py-1 font-bold text-[#D4AF37] hover:bg-[#D4AF37]/10"
+                            >
+                              Abrir áudio direto <ExternalLink className="h-3 w-3" />
+                            </a>
+                          </div>
+                        </div>
+                      )}
 
                       {/* Loop A-B para Shadowing */}
                       <div className="pt-2 border-t border-slate-200 dark:border-[#1F4E79]/40 flex flex-wrap items-center gap-2 text-xs">

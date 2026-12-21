@@ -1,6 +1,15 @@
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { CheckCircle2, Clock, Sparkles, ArrowRight, BookOpen, BookOpenCheck, Headphones } from 'lucide-react';
+import {
+  ArrowRight,
+  BookOpen,
+  BookOpenCheck,
+  Bot,
+  CheckCircle2,
+  Clock,
+  Headphones,
+  Sparkles,
+} from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/features/auth/AuthContext';
 import { GoalsAndAchievementsPanel } from '@/components/gamification/GoalsAndAchievementsPanel';
@@ -127,188 +136,312 @@ export function DashboardPage() {
       : undefined) ?? lessons?.[0];
   const masteredCount = (mastery ?? []).filter((m) => m.status === 'mastered').length;
 
+  const totalReviews = (reviews?.length ?? 0) + (vocabStats?.due ?? 0);
+
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+    <div className="space-y-5">
+      {/* Greeting compacto */}
+      <div className="flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white truncate">
             Olá, {profile?.full_name || 'Aluno'}
           </h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400">
-            Seu cockpit de evolução no padrão CEFR.
+          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+            Escolha como praticar hoje ou siga a rotina diária.
           </p>
         </div>
-
-        {recommendedLesson && (
-          <Link
-            to={`/lessons/${recommendedLesson.id}`}
-            className="jvx-btn-primary inline-flex items-center gap-2 px-4 py-2.5 text-sm shadow-sm"
-          >
-            <img src="/JVX_SPEAK_Brand_Kit/icons/ai-tutor-navy.svg" alt="" className="h-4 w-4" />
-            Abrir Professor IA
-          </Link>
-        )}
       </div>
 
-      {/* KPIs */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="rounded-xl border border-slate-200 dark:border-[#1F4E79]/40 bg-white dark:bg-[#0B1F3B] p-5">
-          <span className="text-xs font-medium text-slate-500 dark:text-slate-300">Nível Estimado (Interno)</span>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-3xl font-bold text-[#D4AF37]">
-              {enrollment?.estimated_cefr_level ?? 'A1'}
-            </span>
-            <span className="text-xs text-slate-500 dark:text-slate-300">Trilha Negócios & Fundação</span>
-          </div>
-        </div>
-
-        <div className="rounded-xl border border-slate-200 dark:border-[#1F4E79]/40 bg-white dark:bg-[#0B1F3B] p-5">
-          <span className="text-xs font-medium text-slate-500 dark:text-slate-300">Competências Dominadas</span>
-          <div className="mt-2 flex items-center gap-2">
-            <span className="text-3xl font-bold text-emerald-500">{masteredCount}</span>
-            <CheckCircle2 className="h-5 w-5 text-emerald-500" />
-          </div>
-        </div>
-
-        <div className="rounded-xl border border-slate-200 dark:border-[#1F4E79]/40 bg-white dark:bg-[#0B1F3B] p-5">
-          <span className="text-xs font-medium text-slate-500 dark:text-slate-300">Revisões Pendentes (SRS)</span>
-          <div className="mt-2 flex items-center gap-2">
-            <span className="text-3xl font-bold text-[#0B1F3B] dark:text-white">{reviews?.length ?? 0}</span>
-            <Clock className="h-5 w-5 text-[#D4AF37]" />
-          </div>
-        </div>
-      </div>
-
-      {/* Mobile Tutor IA Card */}
-      <div className="md:hidden rounded-2xl border border-[#1F4E79]/50 bg-[#0B1F3B] p-4 text-white flex items-center justify-between gap-3 shadow-md">
-        <div className="flex items-center gap-3 min-w-0">
-          <img
-            src="/media/tutors/ai-robot-tutor.png"
-            alt="Tutor IA"
-            className="h-12 w-12 rounded-xl object-cover shrink-0 border border-[#1F4E79]/60"
-          />
-          <div className="min-w-0">
-            <p className="text-sm font-bold leading-tight">Tutor IA</p>
-            <p className="text-[11px] text-slate-300 leading-snug mt-0.5">
-              Pratique conversação em tempo real com IA.
-            </p>
-          </div>
-        </div>
+      {/* 4 Mini-KPIs em 1 única linha */}
+      <div className="grid grid-cols-4 gap-2 sm:gap-3">
         <Link
-          to="/tutor"
-          className="shrink-0 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#E5C158] px-3 py-2 text-xs font-bold text-[#0B1F3B] hover:brightness-105 transition"
+          to="/skills"
+          className="rounded-xl border border-slate-200 dark:border-[#1F4E79]/40 bg-white dark:bg-[#0B1F3B] p-2.5 sm:p-3 text-center hover:border-[#D4AF37] transition"
         >
-          Conversar
+          <span className="block text-[10px] sm:text-xs font-medium text-slate-500 dark:text-slate-300 truncate">
+            Nível
+          </span>
+          <span className="block mt-0.5 text-lg sm:text-2xl font-extrabold text-[#D4AF37]">
+            {studentCefr}
+          </span>
         </Link>
-      </div>
 
-      {/* Próxima Decisão do PedagogicalEngine */}
-      <div className="rounded-2xl border border-[#D4AF37]/40 bg-[#D4AF37]/10 dark:bg-[#0B1F3B] p-6">
-        <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#B68D1F] dark:text-[#D4AF37] mb-2">
-          <Sparkles className="h-4 w-4" />
-          Recomendação do Motor Pedagógico
-        </div>
-        <p className="text-sm text-[#0B1F3B] dark:text-slate-200 mb-4">
-          {nextDecision?.reason ||
-            'Comece pela primeira unidade A1 para registrar suas primeiras evidências de aprendizagem.'}
-        </p>
-        {recommendedLesson && (
-          <Link
-            to={`/lessons/${recommendedLesson.id}`}
-            className="inline-flex items-center gap-2 text-sm font-semibold text-[#1F4E79] dark:text-[#D4AF37] hover:underline"
-          >
-            Ir para a próxima aula: {recommendedLesson.title}
-            <ArrowRight className="h-4 w-4" />
-          </Link>
-        )}
-      </div>
+        <Link
+          to="/courses"
+          className="rounded-xl border border-slate-200 dark:border-[#1F4E79]/40 bg-white dark:bg-[#0B1F3B] p-2.5 sm:p-3 text-center hover:border-emerald-500 transition"
+        >
+          <span className="block text-[10px] sm:text-xs font-medium text-slate-500 dark:text-slate-300 truncate">
+            Lições
+          </span>
+          <span className="block mt-0.5 text-lg sm:text-2xl font-extrabold text-emerald-500">
+            {masteredCount}
+          </span>
+        </Link>
 
-      {/* Imersão Diária: Vocabulário 2000 + Podcasts RSS */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <Link
           to="/vocabulary"
-          className="group rounded-2xl border border-[#22C9A4]/40 bg-white dark:bg-[#0B1F3B] p-5 hover:border-[#22C9A4] transition flex flex-col justify-between gap-4"
+          className="rounded-xl border border-slate-200 dark:border-[#1F4E79]/40 bg-white dark:bg-[#0B1F3B] p-2.5 sm:p-3 text-center hover:border-[#22C9A4] transition"
         >
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#22C9A4]">
-                <BookOpenCheck className="h-4 w-4" /> Vocabulário 2000 (95% da fala)
-              </span>
-              <span className="text-xs font-bold text-[#D4AF37]">
-                {vocabStats?.active ?? 0}/2000
-              </span>
-            </div>
-            <h3 className="text-base font-bold text-[#0B1F3B] dark:text-white group-hover:text-[#22C9A4] transition">
-              25 Categorias · Repetição Espaçada & Speaking
-            </h3>
-            <p className="text-xs text-slate-500 dark:text-slate-300">
-              {vocabStats?.due
-                ? `${vocabStats.due} revisões aguardando você hoje.`
-                : 'Comece com 10 palavras novas por dia usando áudio neural e micro-jogos.'}
-            </p>
-          </div>
-          <div className="space-y-1.5">
-            <div className="h-1.5 rounded-full bg-slate-200 dark:bg-[#06152B] overflow-hidden">
-              <div
-                className="h-full bg-gradient-to-r from-[#22C9A4] to-[#D4AF37]"
-                style={{ width: `${Math.min(100, Math.round(((vocabStats?.active ?? 0) / 2000) * 100))}%` }}
-              />
-            </div>
-            <span className="inline-flex items-center gap-1 text-xs font-bold text-[#22C9A4]">
-              Treinar vocabulário agora <ArrowRight className="h-3.5 w-3.5" />
-            </span>
-          </div>
+          <span className="block text-[10px] sm:text-xs font-medium text-slate-500 dark:text-slate-300 truncate">
+            Palavras
+          </span>
+          <span className="block mt-0.5 text-lg sm:text-2xl font-extrabold text-[#22C9A4]">
+            {vocabStats?.active ?? 0}
+          </span>
         </Link>
 
         <Link
-          to="/podcasts"
-          className="group rounded-2xl border border-[#D4AF37]/40 bg-white dark:bg-[#0B1F3B] p-5 hover:border-[#D4AF37] transition flex flex-col justify-between gap-4"
+          to="/schedule"
+          className="rounded-xl border border-slate-200 dark:border-[#1F4E79]/40 bg-white dark:bg-[#0B1F3B] p-2.5 sm:p-3 text-center hover:border-amber-400 transition"
         >
-          <div className="flex items-start gap-3">
-            {recommendedPodcast?.cover_url ? (
-              <img
-                src={recommendedPodcast.cover_url}
-                alt={recommendedPodcast.title}
-                className="h-14 w-14 rounded-xl object-cover shrink-0 bg-slate-800"
-              />
-            ) : (
-              <div className="h-14 w-14 rounded-xl bg-[#D4AF37]/15 flex items-center justify-center shrink-0">
-                <Headphones className="h-6 w-6 text-[#D4AF37]" />
-              </div>
-            )}
-            <div className="min-w-0 space-y-1">
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#D4AF37]">
-                <Headphones className="h-3.5 w-3.5" /> Podcast Studio RSS ({studentCefr})
-              </span>
-              <h3 className="text-base font-bold text-[#0B1F3B] dark:text-white group-hover:text-[#D4AF37] transition truncate">
-                {recommendedPodcast?.title ?? '24 Podcasts A1 → C2'}
-              </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-300">
-                {recommendedPodcast
-                  ? `${recommendedPodcast.accent} · ~${recommendedPodcast.avg_duration_min} min · Player nativo com Loop A-B e Quiz IA`
-                  : 'Ouça episódios reais dentro do app com velocidade ajustável e tradução ao clique.'}
-              </p>
-            </div>
-          </div>
-          <span className="inline-flex items-center gap-1 text-xs font-bold text-[#D4AF37]">
-            Abrir Podcast Studio <ArrowRight className="h-3.5 w-3.5" />
+          <span className="block text-[10px] sm:text-xs font-medium text-slate-500 dark:text-slate-300 truncate">
+            Revisões
+          </span>
+          <span className="block mt-0.5 text-lg sm:text-2xl font-extrabold text-[#0B1F3B] dark:text-white">
+            {totalReviews}
           </span>
         </Link>
       </div>
 
-      {/* Metas Diárias (20m), Desafios & Gestão de Conquistas */}
+      {/* Na Cara do Gol — 4 Pilares de Estudo */}
+      <section className="space-y-2.5">
+        <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-300">
+          Pratique agora
+        </h2>
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          {/* Card 1: Seguir Lição */}
+          <Link
+            to={recommendedLesson ? `/lessons/${recommendedLesson.id}` : '/courses'}
+            className="group rounded-2xl border border-[#D4AF37]/60 bg-[#D4AF37]/10 dark:bg-[#0B1F3B] p-3.5 sm:p-4 hover:border-[#D4AF37] transition flex flex-col justify-between gap-3"
+          >
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-[#B68D1F] dark:text-[#D4AF37] truncate">
+                  1 · Lição {studentCefr}
+                </span>
+                <BookOpen className="h-4 w-4 text-[#D4AF37] shrink-0" />
+              </div>
+              <h3 className="text-sm sm:text-base font-bold text-[#0B1F3B] dark:text-white leading-tight">
+                Seguir Lição
+              </h3>
+              <p className="text-[11px] sm:text-xs text-slate-600 dark:text-slate-300 line-clamp-2 leading-snug">
+                {recommendedLesson?.title ?? 'Trilha guiada CEFR'}
+              </p>
+            </div>
+            <span className="inline-flex items-center gap-1 text-[11px] sm:text-xs font-bold text-[#B68D1F] dark:text-[#D4AF37] group-hover:translate-x-0.5 transition">
+              Continuar aula <ArrowRight className="h-3.5 w-3.5" />
+            </span>
+          </Link>
+
+          {/* Card 2: 2.000 Palavras */}
+          <Link
+            to="/vocabulary"
+            className="group rounded-2xl border border-[#22C9A4]/50 bg-white dark:bg-[#0B1F3B] p-3.5 sm:p-4 hover:border-[#22C9A4] transition flex flex-col justify-between gap-3"
+          >
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-[#22C9A4] truncate">
+                  2 · Vocabulário
+                </span>
+                <BookOpenCheck className="h-4 w-4 text-[#22C9A4] shrink-0" />
+              </div>
+              <h3 className="text-sm sm:text-base font-bold text-[#0B1F3B] dark:text-white leading-tight">
+                2.000 Palavras
+              </h3>
+              <p className="text-[11px] sm:text-xs text-slate-600 dark:text-slate-300 line-clamp-2 leading-snug">
+                {vocabStats?.due
+                  ? `${vocabStats.due} revisões hoje`
+                  : `${vocabStats?.active ?? 0}/2000 · 10/dia`}
+              </p>
+            </div>
+            <span className="inline-flex items-center gap-1 text-[11px] sm:text-xs font-bold text-[#22C9A4] group-hover:translate-x-0.5 transition">
+              Treinar agora <ArrowRight className="h-3.5 w-3.5" />
+            </span>
+          </Link>
+
+          {/* Card 3: Podcasts */}
+          <Link
+            to="/podcasts"
+            className="group rounded-2xl border border-amber-400/50 bg-white dark:bg-[#0B1F3B] p-3.5 sm:p-4 hover:border-amber-400 transition flex flex-col justify-between gap-3"
+          >
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-amber-500 dark:text-amber-400 truncate">
+                  3 · Listening {studentCefr}
+                </span>
+                <Headphones className="h-4 w-4 text-amber-400 shrink-0" />
+              </div>
+              <h3 className="text-sm sm:text-base font-bold text-[#0B1F3B] dark:text-white leading-tight">
+                Podcasts
+              </h3>
+              <p className="text-[11px] sm:text-xs text-slate-600 dark:text-slate-300 line-clamp-2 leading-snug">
+                {recommendedPodcast?.title ?? '24 podcasts por nível'}
+              </p>
+            </div>
+            <span className="inline-flex items-center gap-1 text-[11px] sm:text-xs font-bold text-amber-500 dark:text-amber-400 group-hover:translate-x-0.5 transition">
+              Ouvir agora <ArrowRight className="h-3.5 w-3.5" />
+            </span>
+          </Link>
+
+          {/* Card 4: Tutor IA */}
+          <Link
+            to="/tutor"
+            className="group rounded-2xl border border-[#1F4E79]/60 bg-white dark:bg-[#0B1F3B] p-3.5 sm:p-4 hover:border-[#D4AF37] transition flex flex-col justify-between gap-3"
+          >
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-400 truncate">
+                  4 · Fala ao vivo
+                </span>
+                <img
+                  src="/media/tutors/ai-robot-tutor.png"
+                  alt="Tutor IA"
+                  className="h-5 w-5 rounded-md object-cover shrink-0 border border-[#1F4E79]/60"
+                />
+              </div>
+              <h3 className="text-sm sm:text-base font-bold text-[#0B1F3B] dark:text-white leading-tight">
+                Tutor IA
+              </h3>
+              <p className="text-[11px] sm:text-xs text-slate-600 dark:text-slate-300 line-clamp-2 leading-snug">
+                Conversação por voz e texto
+              </p>
+            </div>
+            <span className="inline-flex items-center gap-1 text-[11px] sm:text-xs font-bold text-[#D4AF37] group-hover:translate-x-0.5 transition">
+              Conversar <ArrowRight className="h-3.5 w-3.5" />
+            </span>
+          </Link>
+        </div>
+      </section>
+
+      {/* Rotina Diária Guiada (~20 min) */}
+      <section className="rounded-2xl border border-slate-200 dark:border-[#1F4E79]/40 bg-white dark:bg-[#0B1F3B] p-4 sm:p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Sparkles className="h-4 w-4 text-[#D4AF37]" />
+            <h2 className="text-sm sm:text-base font-bold text-[#0B1F3B] dark:text-white">
+              O que fazer todo dia (~20 min)
+            </h2>
+          </div>
+          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-400">
+            <Clock className="h-3.5 w-3.5 text-[#D4AF37]" /> 4 passos simples
+          </span>
+        </div>
+
+        <div className="divide-y divide-slate-100 dark:divide-[#1F4E79]/30">
+          <div className="py-2.5 flex items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <span className="h-6 w-6 rounded-full bg-[#D4AF37]/20 text-[#D4AF37] text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">
+                1
+              </span>
+              <div className="min-w-0">
+                <p className="text-xs sm:text-sm font-bold text-[#0B1F3B] dark:text-white">
+                  Aula do módulo <span className="font-normal text-slate-400">(~8 min)</span>
+                </p>
+                <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-300 leading-snug">
+                  {nextDecision?.reason ||
+                    'Siga sua trilha CEFR para aprender estrutura e vocabulário em contexto.'}
+                </p>
+              </div>
+            </div>
+            <Link
+              to={recommendedLesson ? `/lessons/${recommendedLesson.id}` : '/courses'}
+              className="shrink-0 rounded-lg bg-[#D4AF37] px-2.5 py-1.5 text-[11px] font-bold text-[#0B1F3B] hover:brightness-105 transition"
+            >
+              Ir para aula
+            </Link>
+          </div>
+
+          <div className="py-2.5 flex items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <span className="h-6 w-6 rounded-full bg-[#22C9A4]/20 text-[#22C9A4] text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">
+                2
+              </span>
+              <div className="min-w-0">
+                <p className="text-xs sm:text-sm font-bold text-[#0B1F3B] dark:text-white">
+                  Vocabulário 2000 <span className="font-normal text-slate-400">(~5 min)</span>
+                </p>
+                <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-300 leading-snug">
+                  10 palavras novas ou revisões SRS. Ouça, pratique e avance rumo a 95% da fala.
+                </p>
+              </div>
+            </div>
+            <Link
+              to="/vocabulary"
+              className="shrink-0 rounded-lg border border-[#22C9A4]/50 bg-[#22C9A4]/15 px-2.5 py-1.5 text-[11px] font-bold text-[#22C9A4] hover:bg-[#22C9A4]/25 transition"
+            >
+              Treinar
+            </Link>
+          </div>
+
+          <div className="py-2.5 flex items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <span className="h-6 w-6 rounded-full bg-amber-400/20 text-amber-400 text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">
+                3
+              </span>
+              <div className="min-w-0">
+                <p className="text-xs sm:text-sm font-bold text-[#0B1F3B] dark:text-white">
+                  Podcast real <span className="font-normal text-slate-400">(~5 min)</span>
+                </p>
+                <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-300 leading-snug">
+                  {recommendedPodcast?.title
+                    ? `${recommendedPodcast.title}: treine o ouvido com velocidade ajustável e Loop A-B.`
+                    : 'Treine o ouvido com velocidade ajustável, Loop A-B e tradução ao clique.'}
+                </p>
+              </div>
+            </div>
+            <Link
+              to="/podcasts"
+              className="shrink-0 rounded-lg border border-amber-400/50 bg-amber-400/15 px-2.5 py-1.5 text-[11px] font-bold text-amber-500 dark:text-amber-400 hover:bg-amber-400/25 transition"
+            >
+              Ouvir
+            </Link>
+          </div>
+
+          <div className="pt-2.5 flex items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <span className="h-6 w-6 rounded-full bg-indigo-400/20 text-indigo-400 text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">
+                4
+              </span>
+              <div className="min-w-0">
+                <p className="text-xs sm:text-sm font-bold text-[#0B1F3B] dark:text-white">
+                  Conversação com IA <span className="font-normal text-slate-400">(~2+ min)</span>
+                </p>
+                <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-300 leading-snug">
+                  Fale em voz alta sobre sua lição ou episódio de hoje.
+                </p>
+              </div>
+            </div>
+            <Link
+              to="/tutor"
+              className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-[#1F4E79]/60 bg-slate-100 dark:bg-[#06152B] px-2.5 py-1.5 text-[11px] font-bold text-[#0B1F3B] dark:text-[#D4AF37] hover:border-[#D4AF37] transition"
+            >
+              <Bot className="h-3.5 w-3.5" /> Falar
+            </Link>
+          </div>
+        </div>
+      </section>
+
+      {/* Meta Diária & Gamificação (Compacta) */}
       <GoalsAndAchievementsPanel
+        compact
         masteredCount={masteredCount}
-        cefrLevel={enrollment?.estimated_cefr_level ?? 'A1'}
+        cefrLevel={studentCefr}
       />
 
       {/* Aulas Piloto Disponíveis */}
       <div>
-        <h2 className="text-base font-semibold text-slate-900 dark:text-white mb-3 flex items-center gap-2">
-          <BookOpen className="h-4 w-4 text-blue-600" />
-          Unidades Piloto (A1 / A2)
-        </h2>
+        <div className="flex items-center justify-between gap-2 mb-3">
+          <h2 className="text-base font-semibold text-slate-900 dark:text-white flex items-center gap-2">
+            <BookOpen className="h-4 w-4 text-blue-600" />
+            Unidades Piloto (A1 / A2)
+          </h2>
+          <Link
+            to="/courses"
+            className="inline-flex items-center gap-1 text-xs font-bold text-[#D4AF37] hover:underline"
+          >
+            Ver todos os cursos <ArrowRight className="h-3.5 w-3.5" />
+          </Link>
+        </div>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {(lessons ?? []).map((lesson) => {
             const unit = lesson.unit as { title?: string; cefr_level?: string } | null;

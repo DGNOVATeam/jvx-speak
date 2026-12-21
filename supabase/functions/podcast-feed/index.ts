@@ -42,6 +42,14 @@ interface ParsedEpisode {
   transcript_url: string;
 }
 
+function normalizeAudioUrl(raw: string): string {
+  return raw
+    .replace(/&amp;/g, '&')
+    .trim()
+    .replace(/^http:\/\//i, 'https://')
+    .replace(/\/proto\/http\//i, '/proto/https/');
+}
+
 function parseRssEpisodes(xml: string, fallbackCover: string): ParsedEpisode[] {
   const itemMatches = xml.match(/<item[\s>][\s\S]*?<\/item>/gi) ?? [];
   const episodes: ParsedEpisode[] = [];
@@ -50,7 +58,7 @@ function parseRssEpisodes(xml: string, fallbackCover: string): ParsedEpisode[] {
     const encMatch =
       item.match(/<enclosure[^>]+url=["']([^"']+)["'][^>]*>/i) ||
       item.match(/<media:content[^>]+url=["']([^"']+\.(?:mp3|m4a|ogg|wav)[^"']*)["'][^>]*>/i);
-    const audioUrl = encMatch ? encMatch[1].replace(/&amp;/g, '&').trim() : '';
+    const audioUrl = encMatch ? normalizeAudioUrl(encMatch[1]) : '';
     if (!audioUrl) continue;
 
     const title = extractTag(item, 'title') || 'Episódio sem título';
@@ -137,7 +145,11 @@ Deno.serve(async (req) => {
         .limit(15);
 
       if (cached && cached.length > 0) {
-        return new Response(JSON.stringify({ episodes: cached, cached: true }), {
+        const normalized = cached.map((ep) => ({
+          ...ep,
+          audio_url: normalizeAudioUrl(ep.audio_url || ''),
+        }));
+        return new Response(JSON.stringify({ episodes: normalized, cached: true }), {
           headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         });
       }
@@ -174,7 +186,11 @@ Deno.serve(async (req) => {
         .eq('podcast_id', podcastId)
         .order('published_at', { ascending: false, nullsFirst: false })
         .limit(15);
-      return new Response(JSON.stringify({ episodes: stale ?? [], cached: true, warning: 'Sem novos episódios no RSS.' }), {
+      const normalizedStale = (stale ?? []).map((ep) => ({
+        ...ep,
+        audio_url: normalizeAudioUrl(ep.audio_url || ''),
+      }));
+      return new Response(JSON.stringify({ episodes: normalizedStale, cached: true, warning: 'Sem novos episódios no RSS.' }), {
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
     }
@@ -206,7 +222,11 @@ Deno.serve(async (req) => {
       .order('published_at', { ascending: false, nullsFirst: false })
       .limit(15);
 
-    return new Response(JSON.stringify({ episodes: fresh ?? [], cached: false }), {
+    const normalizedFresh = (fresh ?? []).map((ep) => ({
+      ...ep,
+      audio_url: normalizeAudioUrl(ep.audio_url || ''),
+    }));
+    return new Response(JSON.stringify({ episodes: normalizedFresh, cached: false }), {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   } catch (err) {
