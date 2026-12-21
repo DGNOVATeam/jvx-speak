@@ -109,7 +109,7 @@ Deno.serve(async (req) => {
     const podcastTitle = podcastObj?.title ?? 'English Podcast';
 
     const geminiKey = Deno.env.get('GEMINI_API_KEY') ?? '';
-    const provider = new GeminiProvider(geminiKey, 'gemini-flash-lite-latest');
+    const provider = new GeminiProvider(geminiKey, 'gemini-2.5-flash-lite');
 
     const sourceContext = [
       `Podcast: ${podcastTitle} (CEFR ${level})`,
@@ -181,6 +181,7 @@ Return ONLY valid JSON:
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   } catch (err) {
+    console.error('[podcast-study-guide]', err);
     return new Response(
       JSON.stringify({ error: err instanceof Error ? err.message : 'Failed to build study guide' }),
       { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }

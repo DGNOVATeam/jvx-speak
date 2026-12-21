@@ -52,7 +52,7 @@ Deno.serve(async (req) => {
     }
 
     const geminiKey = Deno.env.get('GEMINI_API_KEY') ?? '';
-    const provider = new GeminiProvider(geminiKey, 'gemini-flash-lite-latest');
+    const provider = new GeminiProvider(geminiKey, 'gemini-2.5-flash-lite');
 
     const unitObj = lesson.unit as {
       cefr_level?: string;
@@ -164,6 +164,7 @@ Rules:
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   } catch (err) {
+    console.error('[ai-teacher-chat]', err);
     return new Response(JSON.stringify({ error: (err as Error).message }), {
       status: 500,
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },

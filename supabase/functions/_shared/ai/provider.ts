@@ -43,7 +43,9 @@ export interface AIProvider {
  * crítico da resposta HTTP usando EdgeRuntime.waitUntil quando disponível.
  */
 export function runInBackground(task: Promise<unknown>): void {
-  const safeTask = task.catch(() => undefined);
+  const safeTask = task.catch((e) => {
+    console.error('[runInBackground]', e);
+  });
   const edgeRuntime = (globalThis as unknown as {
     EdgeRuntime?: { waitUntil?: (p: Promise<unknown>) => void };
   }).EdgeRuntime;
@@ -82,7 +84,7 @@ export class GeminiProvider implements AIProvider {
   private readonly apiKey: string;
   private readonly defaultModel: string;
 
-  constructor(apiKey: string, defaultModel = 'gemini-flash-lite-latest') {
+  constructor(apiKey: string, defaultModel = 'gemini-2.5-flash-lite') {
     if (!apiKey) {
       throw new Error('GEMINI_API_KEY is not configured on the server.');
     }
@@ -94,7 +96,10 @@ export class GeminiProvider implements AIProvider {
     schema: SchemaValidator<T>,
     options: AIGenerateOptions
   ): Promise<AIGenerateResult<T>> {
-    const model = options.model ?? this.defaultModel;
+    const primaryModel = options.model ?? this.defaultModel;
+    const candidates = Array.from(
+      new Set([primaryModel, 'gemini-2.5-flash-lite', 'gemini-2.5-flash', 'gemini-flash-latest'])
+    );
     const timeoutMs = options.timeoutMs ?? 20000;
     const disableThinking = options.disableThinking ?? true;
     const start = Date.now();
@@ -102,14 +107,14 @@ export class GeminiProvider implements AIProvider {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
 
-    const callGemini = async (withThinkingOff: boolean) => {
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+    const callGemini = async (candidateModel: string, withThinkingOff: boolean) => {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${candidateModel}:generateContent`;
       const generationConfig: Record<string, unknown> = {
         temperature: options.temperature ?? 0.4,
         maxOutputTokens: options.maxOutputTokens ?? 1024,
         responseMimeType: 'application/json',
       };
-      if (withThinkingOff) {
+      if (withThinkingOff && candidateModel.startsWith('gemini-2.5-')) {
         generationConfig.thinkingConfig = { thinkingBudget: 0 };
       }
 
@@ -140,50 +145,63 @@ export class GeminiProvider implements AIProvider {
     };
 
     try {
-      let response = await callGemini(disableThinking);
+      let lastError = 'Gemini API returned no valid response.';
 
-      // Fallback automático se o modelo não aceitar thinkingConfig
-      if (!response.ok && response.status === 400 && disableThinking) {
-        const errBody = await response.text();
-        if (/thinking/i.test(errBody)) {
-          response = await callGemini(false);
-        } else {
-          throw new Error(`Gemini API error (400): ${errBody}`);
+      for (const candidateModel of candidates) {
+        const sendThinkingOff = disableThinking && candidateModel.startsWith('gemini-2.5-');
+        let response = await callGemini(candidateModel, sendThinkingOff);
+
+        // Se der 400 ao enviar thinkingConfig, tenta imediatamente o mesmo modelo sem thinkingConfig
+        if (!response.ok && response.status === 400 && sendThinkingOff) {
+          response = await callGemini(candidateModel, false);
         }
+
+        if (!response.ok) {
+          const errBody = await response.text();
+          lastError = `Gemini API error (${candidateModel}, ${response.status}): ${errBody.slice(0, 260)}`;
+          console.warn('[GeminiProvider] model failed:', candidateModel, response.status, errBody.slice(0, 200));
+          continue;
+        }
+
+        const payload = await response.json();
+        const rawText = payload?.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (!rawText) {
+          lastError = `Gemini (${candidateModel}) returned an empty response.`;
+          console.warn('[GeminiProvider] empty response:', candidateModel);
+          continue;
+        }
+
+        const cleanedText = String(rawText)
+          .trim()
+          .replace(/^```(?:json)?\s*/i, '')
+          .replace(/\s*```$/i, '')
+          .trim();
+
+        const parsedJson = JSON.parse(cleanedText);
+        const validatedData = schema.parse(parsedJson);
+
+        const inputTokens = payload?.usageMetadata?.promptTokenCount ?? 0;
+        const outputTokens = payload?.usageMetadata?.candidatesTokenCount ?? 0;
+        const pricing = GEMINI_COST_PER_1M[candidateModel] ?? { in: 0.15, out: 0.60 };
+        const estimatedCostUsd = Number(
+          ((inputTokens / 1_000_000) * pricing.in + (outputTokens / 1_000_000) * pricing.out).toFixed(6)
+        );
+
+        return {
+          data: validatedData,
+          usage: {
+            provider: 'google_gemini',
+            model: candidateModel,
+            inputTokens,
+            outputTokens,
+            estimatedCostUsd,
+            latencyMs: Date.now() - start,
+          },
+        };
       }
 
-      if (!response.ok) {
-        const errBody = await response.text();
-        throw new Error(`Gemini API error (${response.status}): ${errBody}`);
-      }
-
-      const payload = await response.json();
-      const rawText = payload?.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (!rawText) {
-        throw new Error('Gemini returned an empty response.');
-      }
-
-      const parsedJson = JSON.parse(rawText);
-      const validatedData = schema.parse(parsedJson);
-
-      const inputTokens = payload?.usageMetadata?.promptTokenCount ?? 0;
-      const outputTokens = payload?.usageMetadata?.candidatesTokenCount ?? 0;
-      const pricing = GEMINI_COST_PER_1M[model] ?? { in: 0.15, out: 0.60 };
-      const estimatedCostUsd = Number(
-        ((inputTokens / 1_000_000) * pricing.in + (outputTokens / 1_000_000) * pricing.out).toFixed(6)
-      );
-
-      return {
-        data: validatedData,
-        usage: {
-          provider: 'google_gemini',
-          model,
-          inputTokens,
-          outputTokens,
-          estimatedCostUsd,
-          latencyMs: Date.now() - start,
-        },
-      };
+      console.error('[GeminiProvider] All models failed:', lastError);
+      throw new Error(lastError);
     } finally {
       clearTimeout(timer);
     }

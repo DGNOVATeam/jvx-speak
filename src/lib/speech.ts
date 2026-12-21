@@ -218,13 +218,13 @@ export async function speakText(
 export const speakEnglish = (text: string, speed = 1.0) => speakText(text, 'en-US', { speed });
 
 /**
- * Pré-carrega silenciosamente até 2 áudios por vez em background
+ * Pré-carrega silenciosamente até 3 áudios por vez em background
  * para que o próximo card toque com latência ~0ms.
  */
 export function prefetchAudio(
   items: Array<{ text: string; lang?: string; speed?: number }>
 ): void {
-  const queue = items.filter((i) => i.text?.trim()).slice(0, 8);
+  const queue = items.filter((i) => i.text?.trim()).slice(0, 18);
   if (!queue.length) return;
 
   let index = 0;
@@ -235,7 +235,7 @@ export function prefetchAudio(
     }
   };
 
-  void Promise.all([runWorker(), runWorker()]);
+  void Promise.all([runWorker(), runWorker(), runWorker()]);
 }
 
 // ============================================================================

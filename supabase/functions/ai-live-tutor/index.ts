@@ -189,7 +189,7 @@ Deno.serve(async (req) => {
     const history = Array.isArray(body.history) ? body.history.slice(-8) : [];
     const studentMessage = String(body.studentMessage ?? '').trim();
 
-    const provider = new GeminiProvider(geminiKey, 'gemini-flash-lite-latest');
+    const provider = new GeminiProvider(geminiKey, 'gemini-2.5-flash-lite');
 
     const systemPrompt = `You are a premium, warm, executive AI Language Tutor at JVX SPEAK.
 Target language: ${targetLanguage}. Student's native language: ${nativeLanguage}.
@@ -258,6 +258,7 @@ Rules:
       }
     );
   } catch (err) {
+    console.error('[ai-live-tutor]', err);
     return new Response(
       JSON.stringify({ error: err instanceof Error ? err.message : 'Erro no Tutor IA' }),
       {

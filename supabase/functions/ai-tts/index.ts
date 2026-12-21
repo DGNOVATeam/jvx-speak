@@ -119,9 +119,8 @@ async function synthesizeWithGemini(params: {
 }> {
   const candidates = [
     Deno.env.get('GEMINI_TTS_MODEL'),
-    'gemini-3.8-flash-tts',
-    'gemini-3.1-flash-tts-preview',
     'gemini-2.5-flash-preview-tts',
+    'gemini-2.5-pro-preview-tts',
   ].filter((m): m is string => Boolean(m && m.trim()));
 
   const uniqueModels = Array.from(new Set(candidates));
@@ -287,20 +286,22 @@ Deno.serve(async (req) => {
 
     const latencyMs = Date.now() - start;
 
-    // Upload para cache persistente CDN
-    const { error: uploadErr } = await auth.adminClient.storage
-      .from('tts-cache')
-      .upload(storagePath, audioBytes, {
-        contentType: finalContentType,
-        cacheControl: '31536000',
-        upsert: true,
-      });
-
-    // Log em background (0ms de espera no retorno ao aluno)
+    // Upload para cache persistente CDN + telemetria em background (0ms de bloqueio)
     const adminClient = auth.adminClient;
     const studentId = auth.user.id;
     runInBackground(
       (async () => {
+        const { error: uploadErr } = await adminClient.storage
+          .from('tts-cache')
+          .upload(storagePath, audioBytes, {
+            contentType: finalContentType,
+            cacheControl: '31536000',
+            upsert: true,
+          });
+        if (uploadErr) {
+          console.error('[ai-tts] storage upload failed:', uploadErr.message);
+        }
+
         const { data: interaction } = await adminClient
           .schema('core_ai')
           .from('ai_interactions')
@@ -327,20 +328,7 @@ Deno.serve(async (req) => {
       })()
     );
 
-    if (!uploadErr) {
-      return new Response(
-        JSON.stringify({
-          audioUrl: publicUrl,
-          cached: false,
-          provider: providerTag,
-          model: modelUsed,
-          mimeType: finalContentType,
-        }),
-        { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-      );
-    }
-
-    // Fallback seguro se o upload falhar
+    // Retorna áudio imediatamente para reprodução sem esperar upload + download
     return new Response(
       JSON.stringify({
         audioBase64: bytesToBase64(audioBytes),
@@ -352,6 +340,7 @@ Deno.serve(async (req) => {
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   } catch (err) {
+    console.error('[ai-tts]', err);
     return new Response(JSON.stringify({ error: (err as Error).message }), {
       status: 500,
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },

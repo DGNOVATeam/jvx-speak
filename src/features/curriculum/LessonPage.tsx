@@ -35,7 +35,7 @@ import {
   LessonSupportPanel,
   VocabularyPanel,
 } from '@/components/pedagogy';
-import { speakText, startSpeechRecognition, type SpeechRecognitionHandle } from '@/lib/speech';
+import { prefetchAudio, speakText, startSpeechRecognition, type SpeechRecognitionHandle } from '@/lib/speech';
 import {
   buildFixationChallenges,
   getLessonPedagogy,
@@ -172,6 +172,22 @@ export function LessonPage() {
       | undefined) ?? 'en';
   const speechLang: 'en-US' | 'es-ES' = targetLang === 'es-ES' ? 'es-ES' : 'en-US';
 
+  // JVX Turbo Prefetch: pré-carrega todos os chunks, palavras e exemplos da lição ao abrir
+  useEffect(() => {
+    if (!lesson) return;
+    const lessonChunks = (lesson.vocabulary_chunks as Array<{ chunk: string }>) ?? [];
+    const ped = getLessonPedagogy(lesson.title, targetLang, nativeLang);
+    const items: Array<{ text: string; lang: string }> = [
+      ...lessonChunks.map((c) => ({ text: c.chunk, lang: speechLang })),
+      ...ped.quickWords.map((w) => ({ text: w.en, lang: speechLang })),
+      ...ped.grammarRules
+        .map((r) => r.audioExample)
+        .filter((txt): txt is string => Boolean(txt))
+        .map((txt) => ({ text: txt, lang: speechLang })),
+    ];
+    prefetchAudio(items);
+  }, [lesson?.id, lesson?.title, speechLang, targetLang, nativeLang]);
+
   const [isListening, setIsListening] = useState(false);
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [micTarget, setMicTarget] = useState<'chat' | 'final'>('chat');
@@ -255,6 +271,9 @@ export function LessonPage() {
       }
 
       const t = data.teacher;
+      if (t.reply_en) {
+        prefetchAudio([{ text: t.reply_en, lang: speechLang }]);
+      }
       setMessages((prev) => [
         ...prev,
         {

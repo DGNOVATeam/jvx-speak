@@ -53,7 +53,7 @@ Deno.serve(async (req) => {
     const body = await req.json();
     const action = String(body.action ?? '');
     const geminiKey = Deno.env.get('GEMINI_API_KEY') ?? '';
-    const provider = new GeminiProvider(geminiKey, 'gemini-flash-lite-latest');
+    const provider = new GeminiProvider(geminiKey, 'gemini-2.5-flash-lite');
 
     // ------------------------------------------------------------------------
     // 1. ensure_enriched — Enriquecimento permanente (1x por palavra no banco)
@@ -376,6 +376,7 @@ Return ONLY JSON: { "word": string, "translation_pt": string, "ipa": string, "pa
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   } catch (err) {
+    console.error('[ai-vocab-tools]', err);
     return new Response(
       JSON.stringify({ error: err instanceof Error ? err.message : 'Vocab tools error' }),
       { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }

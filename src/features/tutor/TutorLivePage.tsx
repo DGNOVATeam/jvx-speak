@@ -34,6 +34,22 @@ const PRESET_TOPICS = [
   { id: 'restaurant', label: 'Jantar com Cliente', prompt: 'Business Dinner at a Restaurant' },
 ];
 
+async function extractInvokeError(error: unknown, fallback: string): Promise<string> {
+  if (error && typeof error === 'object' && 'context' in error) {
+    const ctx = (error as { context?: unknown }).context;
+    if (ctx instanceof Response) {
+      try {
+        const json = await ctx.json();
+        if (json?.error && typeof json.error === 'string') return json.error;
+      } catch {
+        // ignore JSON parse failure
+      }
+    }
+  }
+  if (error instanceof Error && error.message) return error.message;
+  return fallback;
+}
+
 export function TutorLivePage() {
   const { user, profile } = useAuth();
   const [searchParams] = useSearchParams();
@@ -138,7 +154,12 @@ export function TutorLivePage() {
           history: [],
         },
       });
-      if (error || !data?.turn) throw new Error(error?.message || 'Erro ao iniciar Tutor IA');
+      if (error || !data?.turn) {
+        const msg = error
+          ? await extractInvokeError(error, 'Erro ao iniciar Tutor IA')
+          : 'Erro ao iniciar Tutor IA';
+        throw new Error(msg);
+      }
 
       const fullReply = `${data.turn.reply} ${data.turn.follow_up_question}`.trim();
       setMessages([
@@ -178,7 +199,12 @@ export function TutorLivePage() {
           studentMessage: text,
         },
       });
-      if (error || !data?.turn) throw new Error(error?.message || 'Erro na resposta do Tutor IA');
+      if (error || !data?.turn) {
+        const msg = error
+          ? await extractInvokeError(error, 'Erro na resposta do Tutor IA')
+          : 'Erro na resposta do Tutor IA';
+        throw new Error(msg);
+      }
 
       const fullReply = `${data.turn.reply} ${data.turn.follow_up_question}`.trim();
       setMessages((prev) => [
@@ -230,7 +256,10 @@ export function TutorLivePage() {
       const { data, error } = await supabase.functions.invoke('ai-live-tutor', {
         body: { action: 'start_live_session', topic: activeTopic },
       });
-      if (error) throw new Error(error.message);
+      if (error) {
+        const msg = await extractInvokeError(error, 'Erro ao iniciar sessão Live.');
+        throw new Error(msg);
+      }
 
       setLiveInteractionId(data?.interactionId ?? null);
       setLiveSeconds(0);
