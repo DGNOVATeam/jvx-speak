@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { CheckCircle2, Lock, Play, BookOpen, Globe } from 'lucide-react';
+import { CheckCircle2, Lock, Play, BookOpen, Globe, Lightbulb, Table2, ArrowRight } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/features/auth/AuthContext';
 import { resolveLessonMedia } from '@/lib/pedagogicalMedia';
@@ -139,6 +139,49 @@ export function CoursesPage() {
             })}
           </div>
         </div>
+      </div>
+
+      {/* Atalhos rápidos de referência gramatical e verbal */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <Link
+          to="/grammar"
+          className="group rounded-2xl border border-[#D4AF37]/40 bg-white dark:bg-[#0B1F3B] p-4 hover:border-[#D4AF37] transition flex items-center justify-between gap-3"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="h-10 w-10 rounded-xl bg-[#D4AF37]/15 text-[#D4AF37] flex items-center justify-center shrink-0">
+              <Lightbulb className="h-5 w-5" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-sm font-bold text-[#0B1F3B] dark:text-white truncate">
+                Guia de Gramática (12 Pilares)
+              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-300 truncate">
+                Fórmulas visuais, erros BR, áudio e quiz de 30s
+              </p>
+            </div>
+          </div>
+          <ArrowRight className="h-4 w-4 text-[#D4AF37] shrink-0 group-hover:translate-x-0.5 transition" />
+        </Link>
+
+        <Link
+          to="/vocabulary?tab=verbs"
+          className="group rounded-2xl border border-[#22C9A4]/40 bg-white dark:bg-[#0B1F3B] p-4 hover:border-[#22C9A4] transition flex items-center justify-between gap-3"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="h-10 w-10 rounded-xl bg-[#22C9A4]/15 text-[#22C9A4] flex items-center justify-center shrink-0">
+              <Table2 className="h-5 w-5" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-sm font-bold text-[#0B1F3B] dark:text-white truncate">
+                Matriz de Verbos (13 Tempos)
+              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-300 truncate">
+                Mesma frase-base, +/-/?, áudio e micro-treino
+              </p>
+            </div>
+          </div>
+          <ArrowRight className="h-4 w-4 text-[#22C9A4] shrink-0 group-hover:translate-x-0.5 transition" />
+        </Link>
       </div>
 
       {isLoading ? (

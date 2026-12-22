@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
@@ -11,6 +12,7 @@ import {
   Play,
   Search,
   Sparkles,
+  Table2,
   Volume2,
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
@@ -27,6 +29,9 @@ import {
 } from '@/components/ui';
 import { calculateNextReview, estimateCoveragePct, type VocabStatus } from './srs';
 import { DailySessionView } from './DailySessionView';
+import { VerbMatrixModal } from './VerbMatrixModal';
+import { VerbMatrixView } from './VerbMatrixView';
+import { isIrregularVerb, isMatrixVerb } from './verbMatrixUtils';
 import type { DailySentenceRow, VocabCategory, VocabProgressRow, VocabWord } from './types';
 
 async function fetchAllVocabWords(): Promise<VocabWord[]> {
@@ -74,8 +79,10 @@ function buildSessionWordIds(
 export function VocabularyPage() {
   const { user } = useAuth();
   const queryClient = useQueryClient();
+  const [searchParams] = useSearchParams();
+  const initialTab = searchParams.get('tab') === 'verbs' ? 'verbs' : 'categories';
 
-  const [tab, setTab] = useState<'session' | 'categories' | 'history'>('categories');
+  const [tab, setTab] = useState<'session' | 'categories' | 'verbs' | 'history'>(initialTab);
   const [dailyGoal, setDailyGoal] = useState<10 | 15 | 20>(10);
   const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
   const [sessionCategoryId, setSessionCategoryId] = useState<string | null>(null);
@@ -84,6 +91,18 @@ export function VocabularyPage() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | VocabStatus | 'new'>('all');
   const [playingId, setPlayingId] = useState<string | null>(null);
+
+  // Verbos (13 tempos)
+  const [verbSearch, setVerbSearch] = useState('');
+  const [verbTypeFilter, setVerbTypeFilter] = useState<'all' | 'irregular' | 'regular' | 'phrasal'>('all');
+  const [selectedVerbId, setSelectedVerbId] = useState<string | null>(null);
+  const [modalVerb, setModalVerb] = useState<VocabWord | null>(null);
+
+  useEffect(() => {
+    if (searchParams.get('tab') === 'verbs') {
+      setTab('verbs');
+    }
+  }, [searchParams]);
 
   const { data: enrollment } = useQuery({
     queryKey: ['vocab-enrollment', user?.id],
@@ -270,6 +289,20 @@ export function VocabularyPage() {
   const coreCategories = categories.filter((c) => c.source_origin === 'pdf_core');
   const expansionCategories = categories.filter((c) => c.source_origin === 'oxford_longman_expansion');
 
+  const matrixVerbs = useMemo(() => words.filter((w) => isMatrixVerb(w)), [words]);
+  const filteredVerbs = useMemo(() => {
+    const q = verbSearch.trim().toLowerCase();
+    return matrixVerbs.filter((w) => {
+      if (q && !w.word.toLowerCase().includes(q) && !w.translation_pt.toLowerCase().includes(q)) return false;
+      if (verbTypeFilter === 'phrasal') return w.part_of_speech === 'phrasal_verb';
+      if (verbTypeFilter === 'irregular') return isIrregularVerb(w.word);
+      if (verbTypeFilter === 'regular') return w.part_of_speech === 'verb' && !isIrregularVerb(w.word);
+      return true;
+    });
+  }, [matrixVerbs, verbSearch, verbTypeFilter]);
+
+  const selectedVerb = selectedVerbId ? wordsById.get(selectedVerbId) ?? null : null;
+
   const isLoading = loadingCats || loadingWords;
 
   return (
@@ -419,6 +452,18 @@ export function VocabularyPage() {
             </button>
             <button
               type="button"
+              onClick={() => setTab('verbs')}
+              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
+                tab === 'verbs'
+                  ? 'bg-[#D4AF37] text-[#0B1F3B]'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-[#1F4E79]/30'
+              }`}
+            >
+              <Table2 className="h-4 w-4" />
+              Verbos (13 Tempos)
+            </button>
+            <button
+              type="button"
               onClick={() => setTab('history')}
               className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold transition ${
                 tab === 'history'
@@ -559,6 +604,16 @@ export function VocabularyPage() {
                     </div>
 
                     <div className="flex items-center gap-1 shrink-0">
+                      {isMatrixVerb(w) && (
+                        <button
+                          type="button"
+                          title="Abrir Matriz dos 13 Tempos"
+                          onClick={() => setModalVerb(w)}
+                          className="h-8 rounded-lg px-2 text-[10px] font-bold border border-[#D4AF37]/50 bg-[#D4AF37]/10 text-[#D4AF37] hover:bg-[#D4AF37]/20 transition mr-0.5"
+                        >
+                          13T
+                        </button>
+                      )}
                       <button
                         type="button"
                         title="Não sei (✗)"
@@ -680,6 +735,116 @@ export function VocabularyPage() {
             </section>
           </div>
         )
+      ) : tab === 'verbs' ? (
+        selectedVerb ? (
+          <div className="space-y-4">
+            <button
+              type="button"
+              onClick={() => setSelectedVerbId(null)}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-white dark:bg-[#0B1F3B] border border-slate-200 dark:border-[#1F4E79]/50 px-3 py-2 text-xs font-bold text-[#0B1F3B] dark:text-slate-100 hover:border-[#D4AF37] transition"
+            >
+              <ArrowLeft className="h-3.5 w-3.5 text-[#D4AF37]" />
+              Voltar à lista de verbos ({matrixVerbs.length})
+            </button>
+            <VerbMatrixView word={selectedVerb} />
+          </div>
+        ) : (
+          <div className="space-y-4">
+            <ContentCard variant="highlight" className="p-4 sm:p-5 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="jvx-heading text-base sm:text-lg font-bold text-[#0B1F3B] dark:text-white flex items-center gap-2">
+                  <Table2 className="h-5 w-5 text-[#D4AF37]" />
+                  Matriz Visual dos 13 Tempos Verbais
+                </h2>
+                <StatusBadge tone="gold" label={`${matrixVerbs.length} verbos disponíveis`} />
+              </div>
+              <p className="text-xs text-slate-600 dark:text-slate-300">
+                Toque em qualquer verbo para ver a mesma frase-base nos <strong>6 tempos essenciais</strong> ou em todos os <strong>13 tempos</strong>, alternando entre Afirmativa (+), Negativa (−) e Pergunta (?) com áudio e treino rápido.
+              </p>
+            </ContentCard>
+
+            <div className="flex flex-col sm:flex-row gap-3">
+              <div className="relative flex-1">
+                <Search className="h-4 w-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  value={verbSearch}
+                  onChange={(e) => setVerbSearch(e.target.value)}
+                  placeholder="Buscar verbo (ex: arrive, go, make, give up)..."
+                  className="w-full rounded-xl border border-slate-300 dark:border-[#1F4E79]/60 bg-white dark:bg-[#0B1F3B] pl-9 pr-3 py-2 text-sm text-[#0B1F3B] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#D4AF37]"
+                />
+              </div>
+              <div className="flex gap-1.5 flex-wrap">
+                {(
+                  [
+                    ['all', 'Todos'],
+                    ['irregular', 'Irregulares'],
+                    ['regular', 'Regulares'],
+                    ['phrasal', 'Phrasal'],
+                  ] as const
+                ).map(([k, label]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setVerbTypeFilter(k)}
+                    className={`rounded-lg px-3 py-2 text-xs font-bold transition ${
+                      verbTypeFilter === k
+                        ? 'bg-[#D4AF37] text-[#0B1F3B]'
+                        : 'bg-slate-200 dark:bg-[#0B1F3B] text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {filteredVerbs.map((w) => {
+                const irregular = isIrregularVerb(w.word);
+                return (
+                  <button
+                    key={w.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedVerbId(w.id);
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                    className="text-left rounded-xl border border-slate-200 dark:border-[#1F4E79]/40 bg-white dark:bg-[#0B1F3B] p-3.5 hover:border-[#D4AF37] transition flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="font-bold text-sm text-[#0B1F3B] dark:text-white truncate">
+                          {w.word}
+                        </span>
+                        <span
+                          className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                            w.part_of_speech === 'phrasal_verb'
+                              ? 'bg-purple-500/15 text-purple-400'
+                              : irregular
+                                ? 'bg-[#D4AF37]/15 text-[#D4AF37]'
+                                : 'bg-[#22C9A4]/15 text-[#22C9A4]'
+                          }`}
+                        >
+                          {w.part_of_speech === 'phrasal_verb'
+                            ? 'Phrasal'
+                            : irregular
+                              ? 'Irreg.'
+                              : 'Reg.'}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-500 dark:text-slate-300 truncate mt-0.5">
+                        {w.translation_pt}
+                      </p>
+                    </div>
+                    <span className="text-[11px] font-bold text-[#D4AF37] shrink-0">
+                      13T →
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )
       ) : (
         <div className="space-y-4">
           <ContentCard className="p-5 space-y-3">
@@ -731,6 +896,8 @@ export function VocabularyPage() {
           </ContentCard>
         </div>
       )}
+
+      <VerbMatrixModal word={modalVerb} onClose={() => setModalVerb(null)} />
     </PageContainer>
   );
 }

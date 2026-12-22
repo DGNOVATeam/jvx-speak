@@ -14,6 +14,7 @@ import { AdminPage } from '@/features/admin/AdminPage';
 import { TutorLivePage } from '@/features/tutor/TutorLivePage';
 import { VocabularyPage } from '@/features/vocabulary/VocabularyPage';
 import { PodcastsPage } from '@/features/podcasts/PodcastsPage';
+import { GrammarGuidePage } from '@/features/grammar/GrammarGuidePage';
 import { GoalsPage } from '@/components/gamification/GoalsAndAchievementsPanel';
 import { I18nProvider } from '@/lib/i18n';
 
@@ -56,6 +57,7 @@ function ProtectedRoutes() {
         <Route path="/tutor" element={<TutorLivePage />} />
         <Route path="/vocabulary" element={<VocabularyPage />} />
         <Route path="/podcasts" element={<PodcastsPage />} />
+        <Route path="/grammar" element={<GrammarGuidePage />} />
         <Route path="/settings" element={<SettingsPage />} />
         <Route path="/admin" element={<AdminPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />

@@ -13,6 +13,7 @@ import {
   MicOff,
   RotateCcw,
   Sparkles,
+  Table2,
   Trophy,
   Volume2,
   XCircle,
@@ -25,6 +26,8 @@ import {
   checkSpokenMatch,
   type ReviewQuality,
 } from './srs';
+import { VerbMatrixModal } from './VerbMatrixModal';
+import { isMatrixVerb } from './verbMatrixUtils';
 import type { SentenceEvaluation, VocabProgressRow, VocabWord } from './types';
 
 interface DailySessionViewProps {
@@ -73,6 +76,7 @@ export function DailySessionView({
   const [sentenceEval, setSentenceEval] = useState<SentenceEvaluation | null>(null);
   const [sentenceError, setSentenceError] = useState<string | null>(null);
   const [savingSrs, setSavingSrs] = useState(false);
+  const [matrixOpen, setMatrixOpen] = useState(false);
 
   const currentWord = sessionWords[idx];
   const challengeMode: ChallengeMode = (['listening', 'context', 'speaking'] as const)[idx % 3];
@@ -535,7 +539,7 @@ export function DailySessionView({
             {currentWord.ipa && (
               <p className="text-sm font-mono text-slate-400">{currentWord.ipa}</p>
             )}
-            <div className="flex items-center justify-center gap-2 pt-2">
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
               <PrimaryButton
                 size="sm"
                 onClick={() => void playAudio(currentWord.word, `w-${currentWord.id}`, 1.0)}
@@ -550,6 +554,16 @@ export function DailySessionView({
                 <Headphones className="h-4 w-4" />
                 Lento 0.75x
               </SecondaryButton>
+              {isMatrixVerb(currentWord) && (
+                <button
+                  type="button"
+                  onClick={() => setMatrixOpen(true)}
+                  className="inline-flex items-center gap-1 rounded-xl border border-[#D4AF37]/50 bg-[#D4AF37]/10 px-3 py-2 text-xs font-bold text-[#D4AF37] hover:bg-[#D4AF37]/20 transition"
+                >
+                  <Table2 className="h-3.5 w-3.5" />
+                  13 Tempos
+                </button>
+              )}
             </div>
           </div>
 
@@ -900,6 +914,11 @@ export function DailySessionView({
           </div>
         </ContentCard>
       )}
+
+      <VerbMatrixModal
+        word={matrixOpen ? currentWord : null}
+        onClose={() => setMatrixOpen(false)}
+      />
     </div>
   );
 }

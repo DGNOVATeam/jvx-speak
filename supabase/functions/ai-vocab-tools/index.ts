@@ -35,6 +35,36 @@ const QuickTranslateSchema = z.object({
   example_pt: z.string().default(''),
 });
 
+const VerbTenseEntrySchema = z.object({
+  order: z.number().int().min(1).max(13),
+  key: z.string(),
+  name: z.string(),
+  group: z.enum(['present', 'past', 'future', 'conditional']),
+  essential: z.boolean(),
+  affirmative_en: z.string(),
+  affirmative_highlight: z.string(),
+  affirmative_pt: z.string(),
+  negative_en: z.string(),
+  negative_highlight: z.string(),
+  negative_pt: z.string(),
+  question_en: z.string(),
+  question_highlight: z.string(),
+  question_pt: z.string(),
+  usage_tip_pt: z.string(),
+});
+
+const VerbMatrixSchema = z.object({
+  base_form: z.string(),
+  past_simple: z.string(),
+  past_participle: z.string(),
+  gerund: z.string(),
+  is_irregular: z.boolean(),
+  ipa: z.string().default(''),
+  translation_pt: z.string(),
+  anchor_phrase_pt: z.string(),
+  tenses: z.array(VerbTenseEntrySchema).length(13),
+});
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
@@ -369,6 +399,142 @@ Return ONLY JSON: { "word": string, "translation_pt": string, "ipa": string, "pa
         JSON.stringify({ ...entry, vocabWordId: null, source: 'gemini_live' }),
         { headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
+    }
+
+    // ------------------------------------------------------------------------
+    // 4. verb_matrix — Matriz permanente dos 13 Tempos Verbais (1x por verbo)
+    // ------------------------------------------------------------------------
+    if (action === 'verb_matrix') {
+      const wordId = typeof body.wordId === 'string' ? body.wordId.trim() : '';
+      const rawWord = typeof body.word === 'string' ? body.word.trim().toLowerCase() : '';
+
+      if (!wordId && !rawWord) {
+        return new Response(JSON.stringify({ error: 'wordId or word is required' }), {
+          status: 400,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+
+      let wordQuery = adminClient
+        .schema('core_curriculum')
+        .from('vocabulary_words')
+        .select('id, word, normalized_word, part_of_speech, cefr_level, ipa, translation_pt');
+
+      if (wordId) {
+        wordQuery = wordQuery.eq('id', wordId);
+      } else {
+        wordQuery = wordQuery.eq('normalized_word', rawWord);
+      }
+
+      const { data: vocabRow, error: vocabErr } = await wordQuery.maybeSingle();
+      if (vocabErr || !vocabRow) {
+        return new Response(JSON.stringify({ error: 'Verbo não encontrado no vocabulário.' }), {
+          status: 404,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+
+      const { data: cachedMatrix } = await adminClient
+        .schema('core_curriculum')
+        .from('vocabulary_verb_matrices')
+        .select('*')
+        .eq('word_id', vocabRow.id)
+        .maybeSingle();
+
+      if (cachedMatrix && Array.isArray(cachedMatrix.tenses) && cachedMatrix.tenses.length > 0) {
+        return new Response(JSON.stringify({ matrix: cachedMatrix, cached: true }), {
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        });
+      }
+
+      const result = await provider.generateStructured(VerbMatrixSchema, {
+        systemPrompt: `You are an expert English grammar teacher for Brazilian learners at JVX SPEAK.
+Build a visual "13-Tense Contrast Matrix" for the given English verb/phrasal verb, using ONE single relatable everyday or work anchor phrase (subject "I") repeated across ALL 13 tenses so the learner sees the exact structural contrast.
+
+Exact 13 tenses in order:
+1. key: "simple_present", name: "Simple Present", group: "present", essential: true
+2. key: "present_continuous", name: "Present Continuous", group: "present", essential: true
+3. key: "simple_past", name: "Simple Past", group: "past", essential: true
+4. key: "past_continuous", name: "Past Continuous", group: "past", essential: false
+5. key: "present_perfect", name: "Present Perfect", group: "present", essential: false
+6. key: "present_perfect_continuous", name: "Present Perfect Continuous", group: "present", essential: false
+7. key: "past_perfect", name: "Past Perfect", group: "past", essential: false
+8. key: "past_perfect_continuous", name: "Past Perfect Continuous", group: "past", essential: false
+9. key: "future_will", name: "Will (Future)", group: "future", essential: true
+10. key: "future_going_to", name: "Going to", group: "future", essential: true
+11. key: "future_continuous", name: "Future Continuous", group: "future", essential: false
+12. key: "future_perfect", name: "Future Perfect", group: "future", essential: false
+13. key: "conditional_would", name: "Would (Conditional)", group: "conditional", essential: true
+
+Rules:
+- Keep every English sentence natural, short (6-11 words), and centered on the SAME anchor phrase.
+- For each polarity (affirmative, negative, question), set *_highlight to the EXACT substring inside *_en representing the verb/auxiliary phrase (e.g. "I'm arriving" -> highlight "'m arriving" or "am arriving"; "Do I arrive" -> highlight "Do ... arrive" NO, highlight a single contiguous substring that exists verbatim inside *_en, e.g. "arrive", "was arriving", "have arrived", "don't arrive", "didn't arrive", "Do I arrive").
+- Provide natural Brazilian Portuguese translations in *_pt.
+- Provide a super concise 1-line usage_tip_pt (max 10 words, e.g. "Rotina, hábitos e fatos.").
+- Use US IPA between slashes in "ipa".
+- For phrasal verbs like "give up", keep the particle consistent in principal parts (give up / gave up / given up / giving up).
+- Return ONLY valid JSON matching the requested schema.`,
+        userPrompt: `Verb: "${vocabRow.word}" (${vocabRow.part_of_speech}, CEFR ${vocabRow.cefr_level}, PT: "${vocabRow.translation_pt}")`,
+        temperature: 0.25,
+        maxOutputTokens: 3600,
+        timeoutMs: 35000,
+        disableThinking: true,
+      });
+
+      const m = result.data;
+      const nowIso = new Date().toISOString();
+      const row = {
+        word_id: vocabRow.id,
+        base_form: m.base_form.trim(),
+        past_simple: m.past_simple.trim(),
+        past_participle: m.past_participle.trim(),
+        gerund: m.gerund.trim(),
+        is_irregular: Boolean(m.is_irregular),
+        ipa: m.ipa.trim() || vocabRow.ipa || '',
+        translation_pt: m.translation_pt.trim() || vocabRow.translation_pt,
+        anchor_phrase_pt: m.anchor_phrase_pt.trim(),
+        tenses: [...m.tenses].sort((a, b) => a.order - b.order),
+        updated_at: nowIso,
+      };
+
+      const { error: upErr } = await adminClient
+        .schema('core_curriculum')
+        .from('vocabulary_verb_matrices')
+        .upsert(row, { onConflict: 'word_id' });
+      if (upErr) {
+        console.error('[ai-vocab-tools] verb_matrix upsert failed:', upErr.message);
+      }
+
+      runInBackground(
+        (async () => {
+          const { data: inter } = await adminClient
+            .schema('core_ai')
+            .from('ai_interactions')
+            .insert({
+              student_id: user.id,
+              agent_name: 'VerbMatrixBuilder',
+              status: 'success',
+              sanitized_summary: `13 tenses: ${vocabRow.word}`,
+            })
+            .select('id')
+            .single();
+          if (inter) {
+            await adminClient.schema('core_ai').from('model_usage').insert({
+              interaction_id: inter.id,
+              provider: result.usage.provider,
+              model_name: result.usage.model,
+              input_tokens: result.usage.inputTokens,
+              output_tokens: result.usage.outputTokens,
+              estimated_cost_usd: result.usage.estimatedCostUsd,
+              latency_ms: result.usage.latencyMs,
+            });
+          }
+        })()
+      );
+
+      return new Response(JSON.stringify({ matrix: row, cached: false }), {
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
     }
 
     return new Response(JSON.stringify({ error: `Unknown action: ${action}` }), {
