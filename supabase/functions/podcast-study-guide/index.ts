@@ -109,7 +109,7 @@ Deno.serve(async (req) => {
     const podcastTitle = podcastObj?.title ?? 'English Podcast';
 
     const geminiKey = Deno.env.get('GEMINI_API_KEY') ?? '';
-    const provider = new GeminiProvider(geminiKey, 'gemini-2.5-flash-lite');
+    const provider = new GeminiProvider(geminiKey);
 
     const sourceContext = [
       `Podcast: ${podcastTitle} (CEFR ${level})`,

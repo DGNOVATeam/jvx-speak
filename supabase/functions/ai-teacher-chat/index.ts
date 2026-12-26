@@ -52,7 +52,7 @@ Deno.serve(async (req) => {
     }
 
     const geminiKey = Deno.env.get('GEMINI_API_KEY') ?? '';
-    const provider = new GeminiProvider(geminiKey, 'gemini-2.5-flash-lite');
+    const provider = new GeminiProvider(geminiKey);
 
     const unitObj = lesson.unit as {
       cefr_level?: string;
@@ -86,6 +86,7 @@ Rules:
 - Provide up to 3 short suggested next replies in the target language (${targetLang}) if the student needs help.
 - Provide 4 to 6 helpful "word_bank" items (words or short expressions in ${targetLang} + PT-BR meaning) relevant to ${focusArea}.
 - Estimate "lesson_progress_pct" from 0 to 100 based on how many turns/chunks the student has practiced (~20-25% per good turn; reach >= 80% after 4 good turns).
+- Keep reply_en concise (1-2 short sentences), explanation_pt brief (1 short sentence), and each inline correction reason_pt short (under 15 words) for fast mobile reading.
 - Return ONLY JSON matching:
 {
   "reply_en": string (your reply in ${targetLang}),
@@ -115,6 +116,8 @@ Rules:
         userPrompt,
         temperature: 0.4,
         timeoutMs: 25000,
+        maxOutputTokens: 1600,
+        disableThinking: true,
       });
       resultData = result.data;
       usageMetrics = result.usage;

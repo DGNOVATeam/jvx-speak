@@ -83,7 +83,7 @@ Deno.serve(async (req) => {
     const body = await req.json();
     const action = String(body.action ?? '');
     const geminiKey = Deno.env.get('GEMINI_API_KEY') ?? '';
-    const provider = new GeminiProvider(geminiKey, 'gemini-2.5-flash-lite');
+    const provider = new GeminiProvider(geminiKey);
 
     // ------------------------------------------------------------------------
     // 1. ensure_enriched — Enriquecimento permanente (1x por palavra no banco)

@@ -189,7 +189,7 @@ Deno.serve(async (req) => {
     const history = Array.isArray(body.history) ? body.history.slice(-8) : [];
     const studentMessage = String(body.studentMessage ?? '').trim();
 
-    const provider = new GeminiProvider(geminiKey, 'gemini-2.5-flash-lite');
+    const provider = new GeminiProvider(geminiKey);
 
     const systemPrompt = `You are a premium, warm, executive AI Language Tutor at JVX SPEAK.
 Target language: ${targetLanguage}. Student's native language: ${nativeLanguage}.
@@ -214,7 +214,8 @@ Rules:
       systemPrompt,
       userPrompt,
       temperature: 0.65,
-      maxOutputTokens: 500,
+      maxOutputTokens: 900,
+      disableThinking: true,
     });
 
     const adminClient = auth.adminClient;

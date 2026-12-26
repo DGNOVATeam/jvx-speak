@@ -1,5 +1,5 @@
 import { corsHeaders, requireAuthenticatedUser } from '../_shared/auth.ts';
-import { GeminiProvider, wrapStudentInput } from '../_shared/ai/provider.ts';
+import { GeminiProvider, runInBackground, wrapStudentInput } from '../_shared/ai/provider.ts';
 import { AdaptiveTutorOutputSchema } from '../_shared/ai/contracts.ts';
 import { PedagogicalEngine, type CompetencyNode, type EvidencePoint } from '../_shared/pedagogy/engine.ts';
 
@@ -48,7 +48,7 @@ Deno.serve(async (req) => {
     const cefrLevel = (lesson.unit as { cefr_level?: string })?.cefr_level ?? 'A1';
     const targetLang = comp.target_language ?? 'en';
     const geminiKey = Deno.env.get('GEMINI_API_KEY') ?? '';
-    const provider = new GeminiProvider(geminiKey, 'gemini-flash-lite-latest');
+    const provider = new GeminiProvider(geminiKey);
 
     const langRule =
       targetLang === 'es-ES'
@@ -80,33 +80,40 @@ Rules:
       userPrompt,
       temperature: 0.3,
       timeoutMs: 20000,
+      maxOutputTokens: 1400,
+      disableThinking: true,
     });
 
-    // 1. Log AI interaction & usage
-    const { data: interaction } = await adminClient
-      .schema('core_ai')
-      .from('ai_interactions')
-      .insert({
-        student_id: user.id,
-        agent_name: 'AdaptiveTutorAgent',
-        lesson_id: lessonId,
-        status: 'success',
-        sanitized_summary: `Exercise eval (${comp.code}): ${evalData.score_0_100}%`,
-      })
-      .select('id')
-      .single();
+    // 1. Log AI interaction & usage em background (0ms de bloqueio)
+    const studentId = user.id;
+    runInBackground(
+      (async () => {
+        const { data: interaction } = await adminClient
+          .schema('core_ai')
+          .from('ai_interactions')
+          .insert({
+            student_id: studentId,
+            agent_name: 'AdaptiveTutorAgent',
+            lesson_id: lessonId,
+            status: 'success',
+            sanitized_summary: `Exercise eval (${comp.code}): ${evalData.score_0_100}%`,
+          })
+          .select('id')
+          .single();
 
-    if (interaction) {
-      await adminClient.schema('core_ai').from('model_usage').insert({
-        interaction_id: interaction.id,
-        provider: usage.provider,
-        model_name: usage.model,
-        input_tokens: usage.inputTokens,
-        output_tokens: usage.outputTokens,
-        estimated_cost_usd: usage.estimatedCostUsd,
-        latency_ms: usage.latencyMs,
-      });
-    }
+        if (interaction) {
+          await adminClient.schema('core_ai').from('model_usage').insert({
+            interaction_id: interaction.id,
+            provider: usage.provider,
+            model_name: usage.model,
+            input_tokens: usage.inputTokens,
+            output_tokens: usage.outputTokens,
+            estimated_cost_usd: usage.estimatedCostUsd,
+            latency_ms: usage.latencyMs,
+          });
+        }
+      })()
+    );
 
     // 2. Record attempt & learning_evidence
     const { data: attemptRow } = await adminClient

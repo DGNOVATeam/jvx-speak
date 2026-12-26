@@ -73,7 +73,25 @@ export function wrapStudentInput(rawInput: string): string {
   return `<student_input>\n${cleaned}\n</student_input>`;
 }
 
+export const DEFAULT_GEMINI_FAST_MODEL =
+  Deno.env.get('GEMINI_FAST_MODEL') ?? 'gemini-3.5-flash-lite';
+
+function extractJsonObject(raw: string): string {
+  const cleaned = raw
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+  const firstBrace = cleaned.indexOf('{');
+  const lastBrace = cleaned.lastIndexOf('}');
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    return cleaned.slice(firstBrace, lastBrace + 1);
+  }
+  return cleaned;
+}
+
 const GEMINI_COST_PER_1M: Record<string, { in: number; out: number }> = {
+  'gemini-3.5-flash-lite': { in: 0.075, out: 0.30 },
   'gemini-flash-latest': { in: 0.15, out: 0.60 },
   'gemini-flash-lite-latest': { in: 0.075, out: 0.30 },
   'gemini-2.5-flash': { in: 0.15, out: 0.60 },
@@ -84,7 +102,7 @@ export class GeminiProvider implements AIProvider {
   private readonly apiKey: string;
   private readonly defaultModel: string;
 
-  constructor(apiKey: string, defaultModel = 'gemini-2.5-flash-lite') {
+  constructor(apiKey: string, defaultModel = DEFAULT_GEMINI_FAST_MODEL) {
     if (!apiKey) {
       throw new Error('GEMINI_API_KEY is not configured on the server.');
     }
@@ -98,24 +116,38 @@ export class GeminiProvider implements AIProvider {
   ): Promise<AIGenerateResult<T>> {
     const primaryModel = options.model ?? this.defaultModel;
     const candidates = Array.from(
-      new Set([primaryModel, 'gemini-2.5-flash-lite', 'gemini-2.5-flash', 'gemini-flash-latest'])
-    );
+      new Set([
+        primaryModel,
+        'gemini-3.5-flash-lite',
+        'gemini-flash-lite-latest',
+        'gemini-flash-latest',
+      ])
+    ).filter((m) => m !== 'gemini-2.5-flash-lite' && m !== 'gemini-2.5-flash');
     const timeoutMs = options.timeoutMs ?? 20000;
     const disableThinking = options.disableThinking ?? true;
+    const baseMaxTokens = options.maxOutputTokens ?? 2048;
     const start = Date.now();
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
 
-    const callGemini = async (candidateModel: string, withThinkingOff: boolean) => {
+    const callGemini = async (
+      candidateModel: string,
+      withThinkingOff: boolean,
+      maxOutputTokens: number
+    ) => {
       const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${candidateModel}:generateContent`;
       const generationConfig: Record<string, unknown> = {
         temperature: options.temperature ?? 0.4,
-        maxOutputTokens: options.maxOutputTokens ?? 1024,
+        maxOutputTokens,
         responseMimeType: 'application/json',
       };
-      if (withThinkingOff && candidateModel.startsWith('gemini-2.5-')) {
-        generationConfig.thinkingConfig = { thinkingBudget: 0 };
+      if (withThinkingOff) {
+        if (candidateModel.startsWith('gemini-2.5-')) {
+          generationConfig.thinkingConfig = { thinkingBudget: 0 };
+        } else {
+          generationConfig.thinkingConfig = { thinkingLevel: 'minimal' };
+        }
       }
 
       return fetch(endpoint, {
@@ -146,14 +178,15 @@ export class GeminiProvider implements AIProvider {
 
     try {
       let lastError = 'Gemini API returned no valid response.';
+      let nextMaxTokens = baseMaxTokens;
 
       for (const candidateModel of candidates) {
-        const sendThinkingOff = disableThinking && candidateModel.startsWith('gemini-2.5-');
-        let response = await callGemini(candidateModel, sendThinkingOff);
+        const sendThinkingOff = disableThinking;
+        let response = await callGemini(candidateModel, sendThinkingOff, nextMaxTokens);
 
         // Se der 400 ao enviar thinkingConfig, tenta imediatamente o mesmo modelo sem thinkingConfig
         if (!response.ok && response.status === 400 && sendThinkingOff) {
-          response = await callGemini(candidateModel, false);
+          response = await callGemini(candidateModel, false, nextMaxTokens);
         }
 
         if (!response.ok) {
@@ -164,21 +197,27 @@ export class GeminiProvider implements AIProvider {
         }
 
         const payload = await response.json();
-        const rawText = payload?.candidates?.[0]?.content?.parts?.[0]?.text;
+        const candidate = payload?.candidates?.[0];
+        const finishReason = candidate?.finishReason;
+        const rawText = candidate?.content?.parts?.[0]?.text;
         if (!rawText) {
           lastError = `Gemini (${candidateModel}) returned an empty response.`;
-          console.warn('[GeminiProvider] empty response:', candidateModel);
+          console.warn('[GeminiProvider] empty response:', candidateModel, finishReason);
           continue;
         }
 
-        const cleanedText = String(rawText)
-          .trim()
-          .replace(/^```(?:json)?\s*/i, '')
-          .replace(/\s*```$/i, '')
-          .trim();
-
-        const parsedJson = JSON.parse(cleanedText);
-        const validatedData = schema.parse(parsedJson);
+        let validatedData: T;
+        try {
+          const cleanedText = extractJsonObject(String(rawText));
+          const parsedJson = JSON.parse(cleanedText);
+          validatedData = schema.parse(parsedJson);
+        } catch (parseErr) {
+          const errMsg = parseErr instanceof Error ? parseErr.message : String(parseErr);
+          lastError = `Gemini (${candidateModel}) invalid/truncated JSON (${finishReason ?? 'unknown'}): ${errMsg}`;
+          console.warn('[GeminiProvider] invalid/truncated JSON:', candidateModel, finishReason, errMsg);
+          nextMaxTokens = Math.min(4096, Math.round(baseMaxTokens * 1.5));
+          continue;
+        }
 
         const inputTokens = payload?.usageMetadata?.promptTokenCount ?? 0;
         const outputTokens = payload?.usageMetadata?.candidatesTokenCount ?? 0;
