@@ -177,7 +177,7 @@ export function VerbMatrixView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [matrix?.word_id, drillMode, essentialOnly]);
 
-  const playAudio = async (text: string, key: string, speed = 1.0) => {
+  const playAudio = async (text: string, key: string, speed?: number) => {
     if (!text.trim()) return;
     setPlayingKey(key);
     try {

@@ -154,7 +154,7 @@ export function DailySessionView({
       : `${currentWord.example_en.replace(/\.$/, '')} (______).`;
   }, [currentWord]);
 
-  const playAudio = async (text: string, key: string, speed = 1.0) => {
+  const playAudio = async (text: string, key: string, speed?: number) => {
     if (!text.trim()) return;
     setPlayingKey(key);
     try {

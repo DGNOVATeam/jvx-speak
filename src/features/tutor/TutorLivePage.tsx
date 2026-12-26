@@ -17,6 +17,7 @@ import {
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/features/auth/AuthContext';
 import { speakText, startSpeechRecognition, type SpeechRecognitionHandle } from '@/lib/speech';
+import { SpeechSpeedControl } from '@/components/ui';
 
 interface TutorMessage {
   role: 'user' | 'assistant';
@@ -379,6 +380,8 @@ export function TutorLivePage() {
               {autoSpeak ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
               {autoSpeak ? 'Voz Automática ON' : 'Voz Automática OFF'}
             </button>
+
+            <SpeechSpeedControl compact />
 
             <div className="inline-flex rounded-xl border border-[#1F4E79] bg-[#06152B] p-1 text-xs">
               <button

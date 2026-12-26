@@ -25,6 +25,7 @@ import {
   PageContainer,
   PrimaryButton,
   SecondaryButton,
+  SpeechSpeedControl,
 } from '@/components/ui';
 import {
   AIConversationPanel,
@@ -179,7 +180,7 @@ export function LessonPage() {
       | undefined) ?? 'en';
   const speechLang: 'en-US' | 'es-ES' = targetLang === 'es-ES' ? 'es-ES' : 'en-US';
 
-  // JVX Turbo Prefetch: pré-carrega todos os chunks, palavras e exemplos da lição ao abrir
+  // JVX Turbo Prefetch: pré-carrega chunks, palavras, exemplos e glossário completo ao abrir
   useEffect(() => {
     if (!lesson) return;
     const lessonChunks = (lesson.vocabulary_chunks as Array<{ chunk: string }>) ?? [];
@@ -191,6 +192,9 @@ export function LessonPage() {
         .map((r) => r.audioExample)
         .filter((txt): txt is string => Boolean(txt))
         .map((txt) => ({ text: txt, lang: speechLang })),
+      ...ped.glossary.flatMap((g) =>
+        g.items.map((item) => ({ text: item.example || item.term, lang: speechLang }))
+      ),
     ];
     prefetchAudio(items);
   }, [lesson?.id, lesson?.title, speechLang, targetLang, nativeLang]);
@@ -450,14 +454,17 @@ export function LessonPage() {
           {/* Coluna Principal: Chunks Estruturais + Vocabulário */}
           <div className="lg:col-span-7 min-w-0 space-y-5">
             <ContentCard variant="default" padding="md" className="space-y-4">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="jvx-heading text-sm sm:text-base font-bold text-[#0B1F3B] dark:text-[var(--jvx-text-primary)] flex items-center gap-2">
                   <Headphones className="h-4 w-4 text-[var(--jvx-gold)]" aria-hidden="true" />
                   Chunks Estruturais (Ouça e repita)
                 </h2>
-                <span className="text-[11px] font-semibold text-slate-500 dark:text-[var(--jvx-text-secondary)]">
-                  {chunks.length} frases-chave
-                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <SpeechSpeedControl compact />
+                  <span className="text-[11px] font-semibold text-slate-500 dark:text-[var(--jvx-text-secondary)]">
+                    {chunks.length} frases-chave
+                  </span>
+                </div>
               </div>
               <div className="space-y-2.5">
                 {chunks.map((c) => (
@@ -841,6 +848,7 @@ export function LessonPage() {
       <LessonReferenceModal
         mode={refModal}
         lessonTitle={lesson.title}
+        speechLang={speechLang}
         glossary={pedagogy.glossary}
         grammarRules={pedagogy.grammarRules}
         playingText={playingText}

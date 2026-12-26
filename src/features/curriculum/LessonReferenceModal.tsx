@@ -1,10 +1,14 @@
+import { useEffect } from 'react';
 import { BookMarked, Lightbulb, Volume2, X } from 'lucide-react';
 import { GrammarCard } from '@/components/pedagogy';
+import { SpeechSpeedControl } from '@/components/ui';
+import { prefetchAudio } from '@/lib/speech';
 import type { GlossaryGroup, GrammarRule } from './lessonPedagogy';
 
 interface LessonReferenceModalProps {
   mode: 'glossary' | 'grammar' | null;
   lessonTitle: string;
+  speechLang: 'en-US' | 'es-ES';
   glossary: GlossaryGroup[];
   grammarRules: GrammarRule[];
   playingText: string | null;
@@ -15,12 +19,31 @@ interface LessonReferenceModalProps {
 export function LessonReferenceModal({
   mode,
   lessonTitle,
+  speechLang,
   glossary,
   grammarRules,
   playingText,
   onPlay,
   onClose,
 }: LessonReferenceModalProps) {
+  useEffect(() => {
+    if (!mode) return;
+    if (mode === 'glossary') {
+      prefetchAudio(
+        glossary.flatMap((group) =>
+          group.items.map((item) => ({ text: item.example || item.term, lang: speechLang }))
+        )
+      );
+    } else if (mode === 'grammar') {
+      prefetchAudio(
+        grammarRules
+          .map((rule) => rule.audioExample)
+          .filter((txt): txt is string => Boolean(txt))
+          .map((txt) => ({ text: txt, lang: speechLang }))
+      );
+    }
+  }, [mode, glossary, grammarRules, speechLang]);
+
   if (!mode) return null;
 
   return (
@@ -57,6 +80,13 @@ export function LessonReferenceModal({
           >
             <X className="h-5 w-5" />
           </button>
+        </div>
+
+        <div className="px-4 sm:px-5 py-2.5 border-b border-slate-200 dark:border-[var(--jvx-border-subtle)] bg-slate-50/80 dark:bg-[var(--jvx-bg)]/60 flex flex-wrap items-center justify-between gap-2">
+          <span className="text-[11px] font-medium text-slate-500 dark:text-[var(--jvx-text-secondary)]">
+            Velocidade da voz (instantânea)
+          </span>
+          <SpeechSpeedControl />
         </div>
 
         <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-5">

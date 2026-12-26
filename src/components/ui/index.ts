@@ -4,3 +4,4 @@ export { ContentCard, type ContentCardProps } from './ContentCard';
 export { PrimaryButton, SecondaryButton, type JvxButtonProps } from './Buttons';
 export { StatusBadge, type StatusBadgeProps, type BadgeTone } from './StatusBadge';
 export { ProgressIndicator, type ProgressIndicatorProps } from './ProgressIndicator';
+export { SpeechSpeedControl, type SpeechSpeedControlProps } from './SpeechSpeedControl';

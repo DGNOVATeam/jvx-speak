@@ -94,7 +94,7 @@ export function GrammarGuidePage() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const playAudio = async (text: string, key: string, speed = 1.0) => {
+  const playAudio = async (text: string, key: string, speed?: number) => {
     setPlayingKey(key);
     try {
       await speakEnglish(text, speed);

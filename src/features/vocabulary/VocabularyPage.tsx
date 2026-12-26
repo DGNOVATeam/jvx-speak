@@ -280,7 +280,7 @@ export function VocabularyPage() {
   const handlePlayWord = async (w: VocabWord) => {
     setPlayingId(w.id);
     try {
-      await speakEnglish(w.word, 1.0);
+      await speakEnglish(w.word);
     } finally {
       window.setTimeout(() => setPlayingId((id) => (id === w.id ? null : id)), 450);
     }

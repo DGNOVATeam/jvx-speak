@@ -3,22 +3,73 @@ import { supabase } from '@/lib/supabase';
 // ============================================================================
 // JVX Turbo Speech Engine
 // - Cache em memória + Cache Storage persistente do navegador ('jvx-tts-v1')
+// - Áudio canônico único ('normal') com playbackRate instantâneo + preservesPitch
 // - Backend dual-provider com CDN Storage ('tts-cache')
 // - Prefetch silencioso dos próximos cards para latência ~0ms
 // ============================================================================
 const CACHE_NAME = 'jvx-tts-v1';
+const SPEECH_SPEED_STORAGE_KEY = 'jvx-speech-speed';
+const SPEECH_SPEED_EVENT = 'jvx-speech-speed-change';
+export const SPEECH_SPEED_OPTIONS = [0.7, 0.85, 1.0, 1.15] as const;
+
 const memoryAudioCache = new Map<string, string>();
 const inflightCache = new Map<string, Promise<string | null>>();
 let currentAudio: HTMLAudioElement | null = null;
 
-function buildCacheKey(text: string, lang: string, speedKey: string): string {
-  return `https://jvx-tts-cache.local/${encodeURIComponent(lang)}/${speedKey}/${encodeURIComponent(text.toLowerCase())}`;
+function clampSpeechSpeed(speed: number): number {
+  if (!Number.isFinite(speed)) return 1.0;
+  return Math.min(1.35, Math.max(0.65, Number(speed.toFixed(2))));
 }
 
-function normalizeSpeedKey(speed: number): 'slow' | 'normal' | 'fast' {
-  if (speed <= 0.82) return 'slow';
-  if (speed >= 1.15) return 'fast';
-  return 'normal';
+export function getPreferredSpeechSpeed(): number {
+  if (typeof window === 'undefined') return 1.0;
+  try {
+    const raw = window.localStorage.getItem(SPEECH_SPEED_STORAGE_KEY);
+    if (!raw) return 1.0;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) ? clampSpeechSpeed(parsed) : 1.0;
+  } catch {
+    return 1.0;
+  }
+}
+
+export function setPreferredSpeechSpeed(speed: number): number {
+  const clamped = clampSpeechSpeed(speed);
+  if (currentAudio) {
+    currentAudio.defaultPlaybackRate = clamped;
+    currentAudio.playbackRate = clamped;
+  }
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(SPEECH_SPEED_STORAGE_KEY, String(clamped));
+    } catch {
+      // Modo privado / quota indisponível
+    }
+    try {
+      window.dispatchEvent(new CustomEvent<number>(SPEECH_SPEED_EVENT, { detail: clamped }));
+    } catch {
+      // Ambientes sem CustomEvent
+    }
+  }
+  return clamped;
+}
+
+export function subscribeSpeechSpeed(listener: () => void): () => void {
+  if (typeof window === 'undefined') return () => undefined;
+  const onSpeedEvent = () => listener();
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === SPEECH_SPEED_STORAGE_KEY) listener();
+  };
+  window.addEventListener(SPEECH_SPEED_EVENT, onSpeedEvent);
+  window.addEventListener('storage', onStorage);
+  return () => {
+    window.removeEventListener(SPEECH_SPEED_EVENT, onSpeedEvent);
+    window.removeEventListener('storage', onStorage);
+  };
+}
+
+function buildCacheKey(text: string, lang: string, speedKey: string): string {
+  return `https://jvx-tts-cache.local/${encodeURIComponent(lang)}/${speedKey}/${encodeURIComponent(text.toLowerCase())}`;
 }
 
 function pcm16ToWavBlob(base64Pcm: string, sampleRate = 24000): Blob {
@@ -110,11 +161,11 @@ async function writePersistentCache(cacheKey: string, blob: Blob): Promise<void>
   }
 }
 
-async function resolveAudioUrl(text: string, lang: string, speed: number): Promise<string | null> {
+async function resolveAudioUrl(text: string, lang: string): Promise<string | null> {
   const clean = text.trim();
   if (!clean) return null;
-  const speedKey = normalizeSpeedKey(speed);
-  const cacheKey = buildCacheKey(clean, lang, speedKey);
+  // Usa sempre o áudio canônico ('normal') para reaproveitar cache em qualquer velocidade (~0ms)
+  const cacheKey = buildCacheKey(clean, lang, 'normal');
 
   // 1) RAM cache
   const memUrl = memoryAudioCache.get(cacheKey);
@@ -135,7 +186,7 @@ async function resolveAudioUrl(text: string, lang: string, speed: number): Promi
 
       // 4) Edge Function ai-tts (com CDN Storage 'tts-cache')
       const { data, error } = await supabase.functions.invoke('ai-tts', {
-        body: { text: clean, lang, speed },
+        body: { text: clean, lang, speed: 1.0 },
       });
       if (error || !data) throw new Error(error?.message || 'TTS unavailable');
 
@@ -191,18 +242,31 @@ export async function speakText(
 ): Promise<void> {
   const clean = text.trim();
   if (!clean) return;
-  const speed = options?.speed ?? 1.0;
+  const speed = clampSpeechSpeed(options?.speed ?? getPreferredSpeechSpeed());
 
   stopCurrentAudio();
 
-  const objectUrl = await resolveAudioUrl(clean, lang, speed);
+  const objectUrl = await resolveAudioUrl(clean, lang);
   if (objectUrl) {
     try {
       const audio = new Audio(objectUrl);
-      if (speed !== 1.0 && speed <= 0.85) {
-        // Suaviza velocidade apenas se o backend tiver servido o áudio normal
-        audio.playbackRate = 1.0;
-      }
+      const pitchAudio = audio as HTMLAudioElement & {
+        preservesPitch?: boolean;
+        mozPreservesPitch?: boolean;
+        webkitPreservesPitch?: boolean;
+      };
+      pitchAudio.preservesPitch = true;
+      pitchAudio.mozPreservesPitch = true;
+      pitchAudio.webkitPreservesPitch = true;
+      audio.defaultPlaybackRate = speed;
+      audio.playbackRate = speed;
+      audio.addEventListener(
+        'loadedmetadata',
+        () => {
+          audio.playbackRate = speed;
+        },
+        { once: true }
+      );
       currentAudio = audio;
       await audio.play();
       return;
@@ -215,7 +279,8 @@ export async function speakText(
   fallbackSpeak(clean, lang, speed);
 }
 
-export const speakEnglish = (text: string, speed = 1.0) => speakText(text, 'en-US', { speed });
+export const speakEnglish = (text: string, speed?: number) =>
+  speakText(text, 'en-US', speed !== undefined ? { speed } : undefined);
 
 /**
  * Pré-carrega silenciosamente até 3 áudios por vez em background
@@ -224,14 +289,31 @@ export const speakEnglish = (text: string, speed = 1.0) => speakText(text, 'en-U
 export function prefetchAudio(
   items: Array<{ text: string; lang?: string; speed?: number }>
 ): void {
-  const queue = items.filter((i) => i.text?.trim()).slice(0, 18);
+  const seen = new Set<string>();
+  const queue: Array<{ text: string; lang: string }> = [];
+
+  for (const item of items) {
+    const clean = item.text?.trim();
+    if (!clean) continue;
+    const lang = item.lang ?? 'en-US';
+    const dedupeKey = `${lang}|${clean.toLowerCase()}`;
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+
+    const cacheKey = buildCacheKey(clean, lang, 'normal');
+    if (memoryAudioCache.has(cacheKey) || inflightCache.has(cacheKey)) continue;
+
+    queue.push({ text: clean, lang });
+    if (queue.length >= 40) break;
+  }
+
   if (!queue.length) return;
 
   let index = 0;
   const runWorker = async () => {
     while (index < queue.length) {
       const item = queue[index++];
-      await resolveAudioUrl(item.text, item.lang ?? 'en-US', item.speed ?? 1.0);
+      await resolveAudioUrl(item.text, item.lang);
     }
   };
 

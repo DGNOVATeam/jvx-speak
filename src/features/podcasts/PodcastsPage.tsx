@@ -23,7 +23,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/features/auth/AuthContext';
-import { speakEnglish } from '@/lib/speech';
+import { prefetchAudio, speakEnglish } from '@/lib/speech';
 import {
   ContentCard,
   PageContainer,
@@ -137,6 +137,12 @@ export function PodcastsPage() {
   const [studyGuide, setStudyGuide] = useState<StudyGuide | null>(null);
   const [transcriptText, setTranscriptText] = useState<string | null>(null);
   const [loadingGuide, setLoadingGuide] = useState(false);
+
+  // JVX Turbo Prefetch: aquece áudio das 5 expressões-chave assim que o guia carregar
+  useEffect(() => {
+    if (!studyGuide?.warmup_vocab?.length) return;
+    prefetchAudio(studyGuide.warmup_vocab.map((v) => ({ text: v.word, lang: 'en-US' })));
+  }, [studyGuide]);
 
   // Player state
   const audioRef = useRef<HTMLAudioElement | null>(null);
