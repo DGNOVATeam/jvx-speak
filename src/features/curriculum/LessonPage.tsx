@@ -118,7 +118,7 @@ export function LessonPage() {
       const { data } = await supabase
         .schema('core_curriculum')
         .from('lessons')
-        .select('id, title, unit:units(order_index)')
+        .select('id, title, unit:units(order_index, course_id)')
         .eq('is_published', true);
       return (data ?? []).sort((a, b) => {
         const ua = (a.unit as { order_index?: number } | null)?.order_index ?? 0;
@@ -128,8 +128,15 @@ export function LessonPage() {
     },
   });
 
-  const currentIdx = (allLessons ?? []).findIndex((l) => l.id === lessonId);
-  const nextLesson = currentIdx >= 0 && allLessons ? allLessons[currentIdx + 1] : undefined;
+  const activeCourseId =
+    (lesson?.unit as { course_id?: string } | null)?.course_id ??
+    profile?.active_course_id ??
+    '11111111-1111-1111-1111-111111111111';
+  const courseLessons = (allLessons ?? []).filter(
+    (l) => (l.unit as { course_id?: string } | null)?.course_id === activeCourseId
+  );
+  const currentIdx = courseLessons.findIndex((l) => l.id === lessonId);
+  const nextLesson = currentIdx >= 0 ? courseLessons[currentIdx + 1] : undefined;
 
   const initSession = (idx = scenarioIdx) => {
     const firstChunk = (lesson?.vocabulary_chunks as Array<{ chunk: string }> | undefined)?.[0]?.chunk;

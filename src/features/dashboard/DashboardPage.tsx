@@ -18,9 +18,10 @@ import { GoalsAndAchievementsPanel } from '@/components/gamification/GoalsAndAch
 
 export function DashboardPage() {
   const { user, profile } = useAuth();
+  const activeCourseId = profile?.active_course_id ?? '11111111-1111-1111-1111-111111111111';
 
   const { data: enrollment } = useQuery({
-    queryKey: ['enrollment', user?.id],
+    queryKey: ['enrollment', user?.id, activeCourseId],
     enabled: Boolean(user?.id),
     queryFn: async () => {
       const { data } = await supabase
@@ -28,25 +29,28 @@ export function DashboardPage() {
         .from('enrollments')
         .select('estimated_cefr_level, course_id')
         .eq('student_id', user!.id)
+        .eq('course_id', activeCourseId)
         .maybeSingle();
       return data;
     },
   });
 
   const { data: lessons } = useQuery({
-    queryKey: ['pilot-lessons'],
+    queryKey: ['pilot-lessons', activeCourseId],
     queryFn: async () => {
       const { data } = await supabase
         .schema('core_curriculum')
         .from('lessons')
-        .select('id, title, estimated_minutes, unit:units(title, cefr_level, order_index), lesson_competencies(competency_id)')
+        .select('id, title, estimated_minutes, unit:units(title, cefr_level, order_index, course_id), lesson_competencies(competency_id)')
         .eq('is_published', true)
         .order('order_index', { ascending: true });
-      return (data ?? []).sort((a, b) => {
-        const ua = (a.unit as { order_index?: number } | null)?.order_index ?? 0;
-        const ub = (b.unit as { order_index?: number } | null)?.order_index ?? 0;
-        return ua - ub;
-      });
+      return (data ?? [])
+        .filter((l) => (l.unit as { course_id?: string } | null)?.course_id === activeCourseId)
+        .sort((a, b) => {
+          const ua = (a.unit as { order_index?: number } | null)?.order_index ?? 0;
+          const ub = (b.unit as { order_index?: number } | null)?.order_index ?? 0;
+          return ua - ub;
+        });
     },
   });
 

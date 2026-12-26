@@ -8,6 +8,7 @@ export interface StudentProfile {
   full_name: string | null;
   native_language: string;
   onboarding_completed: boolean;
+  active_course_id: string | null;
 }
 
 interface AuthContextValue {
@@ -30,7 +31,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const { data } = await supabase
       .schema('core_identity')
       .from('profiles')
-      .select('id, role, full_name, native_language, onboarding_completed')
+      .select('id, role, full_name, native_language, onboarding_completed, active_course_id')
       .eq('id', userId)
       .maybeSingle();
 

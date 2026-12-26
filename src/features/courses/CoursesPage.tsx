@@ -7,7 +7,7 @@ import { useAuth } from '@/features/auth/AuthContext';
 import { resolveLessonMedia } from '@/lib/pedagogicalMedia';
 
 export function CoursesPage() {
-  const { user } = useAuth();
+  const { user, refreshProfile } = useAuth();
   const queryClient = useQueryClient();
   const [selectedCourseId, setSelectedCourseId] = useState<string | null>(null);
 
@@ -88,8 +88,12 @@ export function CoursesPage() {
         { onConflict: 'student_id,course_id' }
       );
 
+    await refreshProfile();
     queryClient.invalidateQueries({ queryKey: ['pedagogical-next'] });
     queryClient.invalidateQueries({ queryKey: ['profile-active-course'] });
+    queryClient.invalidateQueries({ queryKey: ['pilot-lessons'] });
+    queryClient.invalidateQueries({ queryKey: ['skills-map'] });
+    queryClient.invalidateQueries({ queryKey: ['enrollment'] });
   };
 
   const masteryMap = new Map((curriculumData?.mastery ?? []).map((m) => [m.competency_id, m]));

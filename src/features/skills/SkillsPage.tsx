@@ -5,15 +5,29 @@ import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/features/auth/AuthContext';
 
 export function SkillsPage() {
-  const { user } = useAuth();
+  const { user, profile } = useAuth();
+  const activeCourseId = profile?.active_course_id ?? '11111111-1111-1111-1111-111111111111';
 
   const { data, isLoading } = useQuery({
-    queryKey: ['skills-map', user?.id],
+    queryKey: ['skills-map', user?.id, activeCourseId],
     enabled: Boolean(user?.id),
     queryFn: async () => {
+      const { data: activeCourse } = await supabase
+        .schema('core_curriculum')
+        .from('courses')
+        .select('target_language')
+        .eq('id', activeCourseId)
+        .maybeSingle();
+      const activeLang = activeCourse?.target_language ?? 'en';
+
       const [{ data: competencies }, { data: prereqs }, { data: mastery }, { data: lessonComps }] =
         await Promise.all([
-          supabase.schema('core_curriculum').from('competencies').select('*').order('cefr_level'),
+          supabase
+            .schema('core_curriculum')
+            .from('competencies')
+            .select('*')
+            .eq('target_language', activeLang)
+            .order('cefr_level'),
           supabase.schema('core_curriculum').from('competency_prerequisites').select('*'),
           supabase
             .schema('core_learning')
