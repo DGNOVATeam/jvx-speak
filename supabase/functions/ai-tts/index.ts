@@ -119,8 +119,9 @@ async function synthesizeWithGemini(params: {
 }> {
   const candidates = [
     Deno.env.get('GEMINI_TTS_MODEL'),
+    'gemini-3.8-flash-lite-tts',
+    'gemini-3.8-flash-tts',
     'gemini-2.5-flash-preview-tts',
-    'gemini-2.5-pro-preview-tts',
   ].filter((m): m is string => Boolean(m && m.trim()));
 
   const uniqueModels = Array.from(new Set(candidates));
@@ -131,6 +132,8 @@ async function synthesizeWithGemini(params: {
 
   let lastErr = '';
   for (const model of uniqueModels) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 9000);
     try {
       const response = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
@@ -140,6 +143,7 @@ async function synthesizeWithGemini(params: {
             'Content-Type': 'application/json',
             'x-goog-api-key': params.apiKey,
           },
+          signal: controller.signal,
           body: JSON.stringify({
             contents: [{ parts: [{ text: promptText }] }],
             generationConfig: {
@@ -156,6 +160,7 @@ async function synthesizeWithGemini(params: {
 
       if (!response.ok) {
         lastErr = `${model} (${response.status}): ${await response.text()}`;
+        console.warn('[ai-tts] model failed:', model, response.status);
         continue;
       }
 
@@ -163,6 +168,7 @@ async function synthesizeWithGemini(params: {
       const inlineData = payload?.candidates?.[0]?.content?.parts?.[0]?.inlineData;
       if (!inlineData?.data) {
         lastErr = `${model}: empty audio data`;
+        console.warn('[ai-tts] model failed:', model, 'empty audio data');
         continue;
       }
 
@@ -180,7 +186,11 @@ async function synthesizeWithGemini(params: {
         outTokens: payload?.usageMetadata?.candidatesTokenCount ?? 0,
       };
     } catch (e) {
-      lastErr = `${model}: ${e instanceof Error ? e.message : String(e)}`;
+      const msg = e instanceof Error ? e.message : String(e);
+      lastErr = `${model}: ${msg}`;
+      console.warn('[ai-tts] model failed:', model, msg);
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -233,9 +243,11 @@ Deno.serve(async (req) => {
       .getPublicUrl(storagePath);
     const publicUrl = pubData.publicUrl;
 
-    // Verificação ultra-rápida de cache CDN no Supabase Storage
+    // Verificação ultra-rápida de cache CDN no Supabase Storage (timeout 2.5s)
+    const headController = new AbortController();
+    const headTimer = setTimeout(() => headController.abort(), 2500);
     try {
-      const headRes = await fetch(publicUrl, { method: 'HEAD' });
+      const headRes = await fetch(publicUrl, { method: 'HEAD', signal: headController.signal });
       if (headRes.ok) {
         return new Response(
           JSON.stringify({ audioUrl: publicUrl, cached: true, provider: providerTag, mimeType: contentType }),
@@ -244,6 +256,8 @@ Deno.serve(async (req) => {
       }
     } catch {
       // Segue para geração
+    } finally {
+      clearTimeout(headTimer);
     }
 
     const start = Date.now();

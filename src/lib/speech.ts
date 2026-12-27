@@ -15,6 +15,39 @@ export const SPEECH_SPEED_OPTIONS = [0.7, 0.85, 1.0, 1.15] as const;
 const memoryAudioCache = new Map<string, string>();
 const inflightCache = new Map<string, Promise<string | null>>();
 let currentAudio: HTMLAudioElement | null = null;
+let playRequestSeq = 0;
+let activeUserRequests = 0;
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null> {
+  return new Promise<T | null>((resolve) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        resolve(null);
+      }
+    }, ms);
+    promise
+      .then((value) => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve(value);
+        }
+      })
+      .catch(() => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve(null);
+        }
+      });
+  });
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 function clampSpeechSpeed(speed: number): number {
   if (!Number.isFinite(speed)) return 1.0;
@@ -184,10 +217,15 @@ async function resolveAudioUrl(text: string, lang: string): Promise<string | nul
         return persistedUrl;
       }
 
-      // 4) Edge Function ai-tts (com CDN Storage 'tts-cache')
-      const { data, error } = await supabase.functions.invoke('ai-tts', {
-        body: { text: clean, lang, speed: 1.0 },
-      });
+      // 4) Edge Function ai-tts (com CDN Storage 'tts-cache' e timeout máximo de 15s)
+      const invokeResult = await withTimeout(
+        supabase.functions.invoke('ai-tts', {
+          body: { text: clean, lang, speed: 1.0 },
+        }),
+        15000
+      );
+      if (!invokeResult) throw new Error('TTS timeout');
+      const { data, error } = invokeResult;
       if (error || !data) throw new Error(error?.message || 'TTS unavailable');
 
       let blob: Blob | null = null;
@@ -243,10 +281,21 @@ export async function speakText(
   const clean = text.trim();
   if (!clean) return;
   const speed = clampSpeechSpeed(options?.speed ?? getPreferredSpeechSpeed());
+  const reqId = ++playRequestSeq;
 
   stopCurrentAudio();
 
-  const objectUrl = await resolveAudioUrl(clean, lang);
+  activeUserRequests += 1;
+  let objectUrl: string | null = null;
+  try {
+    objectUrl = await withTimeout(resolveAudioUrl(clean, lang), 4500);
+  } finally {
+    activeUserRequests = Math.max(0, activeUserRequests - 1);
+  }
+
+  // Se o usuário já clicou em outro áudio enquanto este carregava, descarta silenciosamente
+  if (reqId !== playRequestSeq) return;
+
   if (objectUrl) {
     try {
       const audio = new Audio(objectUrl);
@@ -282,15 +331,53 @@ export async function speakText(
 export const speakEnglish = (text: string, speed?: number) =>
   speakText(text, 'en-US', speed !== undefined ? { speed } : undefined);
 
+// Fila sequencial global de prefetch (1 worker por vez para não saturar RPM do TTS)
+const prefetchQueue: Array<{ text: string; lang: string; cacheKey: string }> = [];
+const prefetchQueuedKeys = new Set<string>();
+let prefetchRunning = false;
+
+async function drainPrefetchQueue(): Promise<void> {
+  if (prefetchRunning) return;
+  prefetchRunning = true;
+  try {
+    while (prefetchQueue.length > 0) {
+      // Dá prioridade absoluta aos cliques do usuário
+      while (activeUserRequests > 0) {
+        await sleep(150);
+      }
+
+      const item = prefetchQueue.shift();
+      if (!item) continue;
+      prefetchQueuedKeys.delete(item.cacheKey);
+
+      if (memoryAudioCache.has(item.cacheKey) || inflightCache.has(item.cacheKey)) {
+        continue;
+      }
+
+      // Se já estiver no cache persistente do navegador, carrega sem esperar intervalo de rede
+      const persisted = await readPersistentCache(item.cacheKey);
+      if (persisted) {
+        memoryAudioCache.set(item.cacheKey, persisted);
+        continue;
+      }
+
+      await resolveAudioUrl(item.text, item.lang);
+      await sleep(300);
+    }
+  } finally {
+    prefetchRunning = false;
+  }
+}
+
 /**
- * Pré-carrega silenciosamente até 3 áudios por vez em background
- * para que o próximo card toque com latência ~0ms.
+ * Pré-carrega silenciosamente em fila sequencial (1 por vez)
+ * para evitar throttling no Google TTS e dar prioridade ao clique do aluno.
  */
 export function prefetchAudio(
   items: Array<{ text: string; lang?: string; speed?: number }>
 ): void {
   const seen = new Set<string>();
-  const queue: Array<{ text: string; lang: string }> = [];
+  let coldEnqueued = 0;
 
   for (const item of items) {
     const clean = item.text?.trim();
@@ -301,23 +388,23 @@ export function prefetchAudio(
     seen.add(dedupeKey);
 
     const cacheKey = buildCacheKey(clean, lang, 'normal');
-    if (memoryAudioCache.has(cacheKey) || inflightCache.has(cacheKey)) continue;
+    if (
+      memoryAudioCache.has(cacheKey) ||
+      inflightCache.has(cacheKey) ||
+      prefetchQueuedKeys.has(cacheKey)
+    ) {
+      continue;
+    }
 
-    queue.push({ text: clean, lang });
-    if (queue.length >= 40) break;
+    if (coldEnqueued >= 12) break;
+    prefetchQueuedKeys.add(cacheKey);
+    prefetchQueue.push({ text: clean, lang, cacheKey });
+    coldEnqueued += 1;
   }
 
-  if (!queue.length) return;
-
-  let index = 0;
-  const runWorker = async () => {
-    while (index < queue.length) {
-      const item = queue[index++];
-      await resolveAudioUrl(item.text, item.lang);
-    }
-  };
-
-  void Promise.all([runWorker(), runWorker(), runWorker()]);
+  if (prefetchQueue.length > 0) {
+    void drainPrefetchQueue();
+  }
 }
 
 // ============================================================================
