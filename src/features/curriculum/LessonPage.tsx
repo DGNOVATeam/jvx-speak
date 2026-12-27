@@ -14,6 +14,10 @@ import {
   Trophy,
   Headphones,
   LifeBuoy,
+  Bookmark,
+  Calendar,
+  Lock,
+  RotateCcw,
 } from 'lucide-react';
 import { openStudentSupportChat } from '@/components/support/StudentSupportWidget';
 import { supabase } from '@/lib/supabase';
@@ -44,6 +48,14 @@ import {
 } from '@/features/curriculum/lessonPedagogy';
 import { FixationGameStage } from '@/features/curriculum/FixationGameStage';
 import { LessonReferenceModal } from '@/features/curriculum/LessonReferenceModal';
+import {
+  PASSING_SCORE,
+  addDaysToDateIso,
+  computeLessonTrackState,
+  formatShortDatePt,
+  getTodaySaoPauloIso,
+  type LessonProgressRecord,
+} from '@/features/curriculum/lessonProgression';
 
 interface ChatMessage {
   role: 'student' | 'teacher';
@@ -62,12 +74,15 @@ const SCENARIOS = [
 
 export function LessonPage() {
   const { lessonId } = useParams<{ lessonId: string }>();
-  const { profile } = useAuth();
+  const { user, profile } = useAuth();
   const nativeLang = normalizeUiLocale(profile?.native_language);
   const queryClient = useQueryClient();
 
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const [refModal, setRefModal] = useState<'glossary' | 'grammar' | null>(null);
+  const [showReviewPicker, setShowReviewPicker] = useState(false);
+  const [reviewNotice, setReviewNotice] = useState<string | null>(null);
+  const [todayIso] = useState(() => getTodaySaoPauloIso());
   const [scenarioIdx, setScenarioIdx] = useState(0);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [wordBank, setWordBank] = useState<WordItem[]>([]);
@@ -119,25 +134,115 @@ export function LessonPage() {
       const { data } = await supabase
         .schema('core_curriculum')
         .from('lessons')
-        .select('id, title, unit:units(order_index, course_id)')
+        .select('id, title, order_index, estimated_minutes, unit:units(order_index, course_id, title, cefr_level)')
         .eq('is_published', true);
-      return (data ?? []).sort((a, b) => {
-        const ua = (a.unit as { order_index?: number } | null)?.order_index ?? 0;
-        const ub = (b.unit as { order_index?: number } | null)?.order_index ?? 0;
-        return ua - ub;
-      });
+      return data ?? [];
     },
   });
+
+  const { data: lessonProgressRows = [] } = useQuery({
+    queryKey: ['lesson-progress', user?.id],
+    enabled: Boolean(user?.id),
+    queryFn: async () => {
+      const { data } = await supabase
+        .schema('core_learning')
+        .from('lesson_progress')
+        .select('*')
+        .eq('student_id', user!.id);
+      return (data ?? []) as LessonProgressRecord[];
+    },
+  });
+
+  const progressMap = new Map(lessonProgressRows.map((row) => [row.lesson_id, row]));
 
   const activeCourseId =
     (lesson?.unit as { course_id?: string } | null)?.course_id ??
     profile?.active_course_id ??
     '11111111-1111-1111-1111-111111111111';
-  const courseLessons = (allLessons ?? []).filter(
-    (l) => (l.unit as { course_id?: string } | null)?.course_id === activeCourseId
-  );
-  const currentIdx = courseLessons.findIndex((l) => l.id === lessonId);
-  const nextLesson = currentIdx >= 0 ? courseLessons[currentIdx + 1] : undefined;
+  const orderedCourseLessons = (allLessons ?? [])
+    .filter((l) => (l.unit as { course_id?: string } | null)?.course_id === activeCourseId)
+    .map((l) => {
+      const unit = l.unit as { order_index?: number; title?: string; cefr_level?: string } | null;
+      return {
+        id: l.id,
+        title: l.title,
+        unitOrder: unit?.order_index ?? 0,
+        lessonOrder: (l as { order_index?: number }).order_index ?? 0,
+        unitTitle: unit?.title,
+        cefrLevel: unit?.cefr_level,
+        estimatedMinutes: (l as { estimated_minutes?: number }).estimated_minutes,
+      };
+    });
+
+  const trackState = computeLessonTrackState(orderedCourseLessons, progressMap, {
+    isAdmin: profile?.role === 'admin',
+  });
+  const currentTrackItem = lessonId ? trackState.byId.get(lessonId) ?? null : null;
+  const currentProgress = lessonId ? progressMap.get(lessonId) ?? null : null;
+  const currentIdx = trackState.items.findIndex((item) => item.id === lessonId);
+  const nextLesson = currentIdx >= 0 ? trackState.items[currentIdx + 1] : undefined;
+
+  const saveLessonProgress = async (
+    patch: Partial<Omit<LessonProgressRecord, 'lesson_id'>>
+  ) => {
+    if (!user?.id || !lessonId) return;
+    const nowIso = new Date().toISOString();
+    const existing = progressMap.get(lessonId);
+    const nextBest = Math.max(
+      Number(existing?.best_score ?? 0),
+      Number(patch.best_score ?? 0)
+    );
+    const mergedCompleted =
+      patch.status === 'completed' ||
+      existing?.status === 'completed' ||
+      nextBest >= PASSING_SCORE;
+
+    const payload = {
+      student_id: user.id,
+      lesson_id: lessonId,
+      status: mergedCompleted ? 'completed' : patch.status ?? existing?.status ?? 'in_progress',
+      input_done: Boolean(existing?.input_done || patch.input_done || mergedCompleted),
+      fixation_done: Boolean(existing?.fixation_done || patch.fixation_done || mergedCompleted),
+      dialogue_done: Boolean(existing?.dialogue_done || patch.dialogue_done || mergedCompleted),
+      best_score: nextBest,
+      attempts_count: patch.attempts_count ?? existing?.attempts_count ?? 0,
+      completed_at:
+        patch.completed_at !== undefined
+          ? patch.completed_at
+          : mergedCompleted
+          ? existing?.completed_at ?? nowIso
+          : existing?.completed_at ?? null,
+      last_practiced_at: nowIso,
+      review_marked_for:
+        patch.review_marked_for !== undefined
+          ? patch.review_marked_for
+          : existing?.review_marked_for ?? null,
+      review_note:
+        patch.review_note !== undefined ? patch.review_note : existing?.review_note ?? null,
+      updated_at: nowIso,
+    };
+
+    await supabase
+      .schema('core_learning')
+      .from('lesson_progress')
+      .upsert(payload, { onConflict: 'student_id,lesson_id' });
+
+    queryClient.invalidateQueries({ queryKey: ['lesson-progress'] });
+    queryClient.invalidateQueries({ queryKey: ['dashboard-today'] });
+    queryClient.invalidateQueries({ queryKey: ['study-calendar'] });
+  };
+
+  const handleMarkReview = async (daysFromToday: number | null) => {
+    const targetDate = daysFromToday === null ? null : addDaysToDateIso(todayIso, daysFromToday);
+    await saveLessonProgress({ review_marked_for: targetDate });
+    setShowReviewPicker(false);
+    setReviewNotice(
+      targetDate
+        ? `Revisão agendada para ${formatShortDatePt(targetDate)} no seu Calendário!`
+        : 'Marcação de revisão removida.'
+    );
+    window.setTimeout(() => setReviewNotice(null), 3500);
+  };
 
   const initSession = (idx = scenarioIdx) => {
     const firstChunk = (lesson?.vocabulary_chunks as Array<{ chunk: string }> | undefined)?.[0]?.chunk;
@@ -302,6 +407,7 @@ export function LessonPage() {
       if (typeof t.lesson_progress_pct === 'number') {
         setLessonProgress((prev) => Math.max(prev, t.lesson_progress_pct));
       }
+      void saveLessonProgress({ input_done: true, dialogue_done: true });
     } catch (err) {
       setErrorMsg((err as Error).message);
     } finally {
@@ -328,6 +434,7 @@ export function LessonPage() {
       queryClient.invalidateQueries({ queryKey: ['mastery'] });
       queryClient.invalidateQueries({ queryKey: ['pedagogical-next'] });
     }
+    void saveLessonProgress({ input_done: true, fixation_done: true, dialogue_done: true });
     setStep(4);
   };
 
@@ -366,6 +473,20 @@ export function LessonPage() {
       }
 
       setEvalResult(data);
+      const attemptScore = Number(data.evaluation.score_0_100 ?? 0);
+      const nextBest = Math.max(Number(currentProgress?.best_score ?? 0), attemptScore);
+      const passed = nextBest >= PASSING_SCORE;
+      await saveLessonProgress({
+        input_done: true,
+        fixation_done: true,
+        dialogue_done: true,
+        best_score: nextBest,
+        attempts_count: (currentProgress?.attempts_count ?? 0) + 1,
+        status: passed ? 'completed' : 'in_progress',
+        completed_at: passed
+          ? currentProgress?.completed_at ?? new Date().toISOString()
+          : currentProgress?.completed_at ?? null,
+      });
       queryClient.invalidateQueries({ queryKey: ['mastery'] });
       queryClient.invalidateQueries({ queryKey: ['pedagogical-next'] });
       queryClient.invalidateQueries({ queryKey: ['reviews'] });
@@ -382,6 +503,47 @@ export function LessonPage() {
 
   if (!lesson) {
     return <div className="text-sm text-rose-500">Aula não encontrada.</div>;
+  }
+
+  if (currentTrackItem?.isLocked) {
+    return (
+      <PageContainer>
+        <div className="max-w-lg mx-auto my-10 rounded-3xl border border-[#D4AF37]/40 bg-white dark:bg-[#0B1F3B] p-6 sm:p-8 text-center space-y-4 shadow-xl">
+          <div className="mx-auto h-14 w-14 rounded-2xl bg-[#D4AF37]/15 text-[#D4AF37] flex items-center justify-center">
+            <Lock className="h-7 w-7" />
+          </div>
+          <div className="space-y-1.5">
+            <p className="text-xs font-bold uppercase tracking-wider text-[#D4AF37]">
+              Lição {currentTrackItem.sequenceNumber} de {currentTrackItem.totalLessons} • Bloqueada
+            </p>
+            <h1 className="text-xl font-bold text-[#0B1F3B] dark:text-white">{lesson.title}</h1>
+            <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+              {currentTrackItem.unlockRequirement ??
+                `Para liberar esta aula, conclua a lição anterior com nota mínima de ${PASSING_SCORE}% no Exercício Final.`}
+            </p>
+          </div>
+          <div className="pt-2 flex flex-col sm:flex-row gap-2.5 justify-center">
+            {trackState.currentItem && (
+              <Link
+                to={`/lessons/${trackState.currentItem.id}`}
+                className="jvx-btn-primary inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-bold"
+              >
+                <span>
+                  Ir para Lição {trackState.currentItem.sequenceNumber}: {trackState.currentItem.title}
+                </span>
+                <ArrowRight className="h-4 w-4 shrink-0" />
+              </Link>
+            )}
+            <Link
+              to="/courses"
+              className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 dark:border-[#1F4E79]/60 px-4 py-3 text-sm font-semibold text-slate-700 dark:text-slate-200 hover:border-[#D4AF37] transition"
+            >
+              Ver trilha de aulas
+            </Link>
+          </div>
+        </div>
+      </PageContainer>
+    );
   }
 
   const chunks = (lesson.vocabulary_chunks as Array<{ chunk: string; pt: string }>) ?? [];
@@ -427,6 +589,108 @@ export function LessonPage() {
           <LifeBuoy className="h-3.5 w-3.5" />
           Tirar Dúvida (Help)
         </button>
+      </div>
+
+      {/* Barra do Método JVX & Revisão Manual */}
+      <div className="rounded-2xl border border-slate-200 dark:border-[#1F4E79]/50 bg-white dark:bg-[#0B1F3B] p-3.5 sm:p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <span className="rounded-lg bg-[#D4AF37]/20 px-2.5 py-1 text-[11px] font-bold text-[#9A7B16] dark:text-[#D4AF37]">
+              Lição {currentTrackItem?.sequenceNumber ?? 1} de {currentTrackItem?.totalLessons ?? 1}
+            </span>
+            {currentTrackItem?.isCompleted ? (
+              <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/15 px-2.5 py-1 text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                Concluída · Melhor nota: {Math.round(currentTrackItem.bestScore)}%
+              </span>
+            ) : (
+              <span className="text-xs text-slate-500 dark:text-slate-300">
+                Meta para liberar a próxima: <strong className="text-[#0B1F3B] dark:text-white">Exercício Final ≥ {PASSING_SCORE}%</strong>
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {currentProgress?.review_marked_for && (
+              <span className="inline-flex items-center gap-1 rounded-lg bg-indigo-500/15 px-2.5 py-1 text-[11px] font-semibold text-indigo-600 dark:text-indigo-300">
+                <Calendar className="h-3 w-3" />
+                Revisão: {formatShortDatePt(currentProgress.review_marked_for)}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowReviewPicker((v) => !v)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-[#1F4E79]/60 bg-slate-50 dark:bg-[#06152B] px-3 py-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:border-[#D4AF37] transition cursor-pointer"
+            >
+              <Bookmark className="h-3.5 w-3.5 text-[#D4AF37]" />
+              {currentProgress?.review_marked_for ? 'Alterar revisão' : 'Marcar para revisar'}
+            </button>
+          </div>
+        </div>
+
+        {/* 4 pills de progresso da lição */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          {[
+            { label: '1. Input & Áudio', done: Boolean(currentProgress?.input_done || currentTrackItem?.isCompleted) },
+            { label: '2. Fixação (XP)', done: Boolean(currentProgress?.fixation_done || currentTrackItem?.isCompleted) },
+            { label: '3. Prática IA', done: Boolean(currentProgress?.dialogue_done || currentTrackItem?.isCompleted) },
+            { label: `4. Final ≥ ${PASSING_SCORE}%`, done: Boolean(currentTrackItem?.isCompleted) },
+          ].map((pill) => (
+            <div
+              key={pill.label}
+              className={`rounded-xl border px-2.5 py-1.5 text-[11px] font-semibold flex items-center gap-1.5 ${
+                pill.done
+                  ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                  : 'border-slate-200 dark:border-[#1F4E79]/40 bg-slate-50 dark:bg-[#06152B]/60 text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              <CheckCircle2 className={`h-3.5 w-3.5 shrink-0 ${pill.done ? 'text-emerald-500' : 'opacity-35'}`} />
+              <span className="truncate">{pill.label}</span>
+            </div>
+          ))}
+        </div>
+
+        {showReviewPicker && (
+          <div className="pt-2 border-t border-slate-200 dark:border-[#1F4E79]/40 flex flex-wrap items-center gap-2 text-xs">
+            <span className="text-slate-500 dark:text-slate-300 font-medium">Agendar revisão no Calendário:</span>
+            <button
+              type="button"
+              onClick={() => void handleMarkReview(1)}
+              className="rounded-lg bg-[#D4AF37]/20 border border-[#D4AF37]/50 px-2.5 py-1 font-bold text-[#9A7B16] dark:text-[#D4AF37] hover:bg-[#D4AF37] hover:text-[#0B1F3B] transition cursor-pointer"
+            >
+              Amanhã
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleMarkReview(3)}
+              className="rounded-lg bg-[#22C9A4]/15 border border-[#22C9A4]/50 px-2.5 py-1 font-bold text-[#0F8B6D] dark:text-[#22C9A4] hover:bg-[#22C9A4]/30 transition cursor-pointer"
+            >
+              +3 dias
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleMarkReview(7)}
+              className="rounded-lg bg-indigo-500/15 border border-indigo-400/50 px-2.5 py-1 font-bold text-indigo-600 dark:text-indigo-300 hover:bg-indigo-500/30 transition cursor-pointer"
+            >
+              +7 dias
+            </button>
+            {currentProgress?.review_marked_for && (
+              <button
+                type="button"
+                onClick={() => void handleMarkReview(null)}
+                className="rounded-lg border border-rose-400/40 px-2.5 py-1 font-semibold text-rose-500 hover:bg-rose-500/10 transition cursor-pointer"
+              >
+                Remover
+              </button>
+            )}
+          </div>
+        )}
+
+        {reviewNotice && (
+          <p className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+            ✓ {reviewNotice}
+          </p>
+        )}
       </div>
 
       {/* Stepper Pedagógico: 4 Etapas */}
@@ -541,7 +805,14 @@ export function LessonPage() {
               </div>
 
               <div className="space-y-2.5 pt-2">
-                <PrimaryButton fullWidth size="lg" onClick={() => setStep(2)}>
+                <PrimaryButton
+                  fullWidth
+                  size="lg"
+                  onClick={() => {
+                    void saveLessonProgress({ input_done: true });
+                    setStep(2);
+                  }}
+                >
                   <Trophy className="h-4 w-4" aria-hidden="true" />
                   <span>Avançar para Fixação (XP)</span>
                   <ArrowRight className="h-4 w-4" aria-hidden="true" />
@@ -765,14 +1036,77 @@ export function LessonPage() {
                         </span>
                       </div>
 
-                      {evalResult.mastery.status === 'mastered' && nextLesson && (
-                        <Link
-                          to={`/lessons/${nextLesson.id}`}
-                          className="mt-2 w-full inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 py-2.5 px-4 text-xs font-semibold text-white transition"
-                        >
-                          <span>Competência Dominada! Ir para a Próxima Aula: {nextLesson.title}</span>
-                          <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
-                        </Link>
+                      {(currentTrackItem?.isCompleted || evalResult.evaluation.score_0_100 >= PASSING_SCORE) ? (
+                        <div className="mt-2 rounded-2xl border border-emerald-500/40 bg-emerald-500/10 p-4 space-y-3">
+                          <div className="space-y-1">
+                            <p className="text-sm font-bold text-emerald-700 dark:text-emerald-300">
+                              🎉 Lição {currentTrackItem?.sequenceNumber ?? 1} concluída! {nextLesson ? 'Próxima lição desbloqueada.' : 'Você concluiu todas as lições atuais!'}
+                            </p>
+                            <p className="text-xs text-slate-600 dark:text-slate-300">
+                              Escolha o que fazer agora: avance para a próxima aula ou agende uma revisão no seu Calendário.
+                            </p>
+                          </div>
+
+                          <div className="flex flex-col sm:flex-row gap-2">
+                            {nextLesson && (
+                              <Link
+                                to={`/lessons/${nextLesson.id}`}
+                                className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 py-2.5 px-4 text-xs font-bold text-white transition"
+                              >
+                                <span>Ir para Lição {nextLesson.sequenceNumber}: {nextLesson.title}</span>
+                                <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+                              </Link>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setExerciseAnswer('');
+                                setEvalResult(null);
+                                setCustomPrompt(null);
+                              }}
+                              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 dark:border-[#1F4E79]/60 bg-white dark:bg-[#06152B] px-3.5 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-[#D4AF37] transition cursor-pointer"
+                            >
+                              <RotateCcw className="h-3.5 w-3.5" /> Refazer exercício
+                            </button>
+                          </div>
+
+                          <div className="pt-2 border-t border-emerald-500/25 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-semibold text-slate-600 dark:text-slate-300">Marcar revisão:</span>
+                              <button
+                                type="button"
+                                onClick={() => void handleMarkReview(1)}
+                                className="rounded-lg bg-white/80 dark:bg-[#06152B] border border-[#D4AF37]/40 px-2 py-1 font-bold text-[#9A7B16] dark:text-[#D4AF37] cursor-pointer"
+                              >
+                                Amanhã
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleMarkReview(3)}
+                                className="rounded-lg bg-white/80 dark:bg-[#06152B] border border-[#22C9A4]/40 px-2 py-1 font-bold text-[#0F8B6D] dark:text-[#22C9A4] cursor-pointer"
+                              >
+                                +3 dias
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleMarkReview(7)}
+                                className="rounded-lg bg-white/80 dark:bg-[#06152B] border border-indigo-400/40 px-2 py-1 font-bold text-indigo-600 dark:text-indigo-300 cursor-pointer"
+                              >
+                                +7 dias
+                              </button>
+                            </div>
+                            <Link
+                              to="/schedule"
+                              className="inline-flex items-center gap-1 font-bold text-[#9A7B16] dark:text-[#D4AF37] hover:underline"
+                            >
+                              <Calendar className="h-3.5 w-3.5" /> Ver no Calendário →
+                            </Link>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="mt-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200">
+                          Você tirou <strong>{Math.round(evalResult.evaluation.score_0_100)}%</strong>. Para concluir esta lição e desbloquear a próxima, alcance pelo menos <strong>{PASSING_SCORE}%</strong>. Use o reforço abaixo ou tente novamente!
+                        </div>
                       )}
 
                       {evalResult.evaluation.adapted_exercise && (
@@ -838,7 +1172,10 @@ export function LessonPage() {
                 challenges={fixationChallenges}
                 playingText={playingText}
                 onPlay={handlePlay}
-                onComplete={() => setStep(3)}
+                onComplete={() => {
+                  void saveLessonProgress({ input_done: true, fixation_done: true });
+                  setStep(3);
+                }}
               />
             </div>
           )}

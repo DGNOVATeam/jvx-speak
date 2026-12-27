@@ -1,23 +1,36 @@
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import {
   ArrowRight,
+  Bookmark,
   BookOpen,
   BookOpenCheck,
   Bot,
+  Calendar,
   CheckCircle2,
   Clock,
   Headphones,
   Lightbulb,
+  Lock,
   Sparkles,
   Table2,
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/features/auth/AuthContext';
 import { GoalsAndAchievementsPanel } from '@/components/gamification/GoalsAndAchievementsPanel';
+import {
+  PASSING_SCORE,
+  computeLessonTrackState,
+  formatShortDatePt,
+  getTodaySaoPauloIso,
+  toSaoPauloDateIso,
+  type LessonProgressRecord,
+} from '@/features/curriculum/lessonProgression';
 
 export function DashboardPage() {
   const { user, profile } = useAuth();
+  const [todayIso] = useState(() => getTodaySaoPauloIso());
   const activeCourseId = profile?.active_course_id ?? '11111111-1111-1111-1111-111111111111';
 
   const { data: enrollment } = useQuery({
@@ -41,29 +54,86 @@ export function DashboardPage() {
       const { data } = await supabase
         .schema('core_curriculum')
         .from('lessons')
-        .select('id, title, estimated_minutes, unit:units(title, cefr_level, order_index, course_id), lesson_competencies(competency_id)')
+        .select('id, title, order_index, estimated_minutes, unit:units(title, cefr_level, order_index, course_id), lesson_competencies(competency_id)')
         .eq('is_published', true)
         .order('order_index', { ascending: true });
       return (data ?? [])
         .filter((l) => (l.unit as { course_id?: string } | null)?.course_id === activeCourseId)
-        .sort((a, b) => {
-          const ua = (a.unit as { order_index?: number } | null)?.order_index ?? 0;
-          const ub = (b.unit as { order_index?: number } | null)?.order_index ?? 0;
-          return ua - ub;
+        .map((l) => {
+          const unit = l.unit as { title?: string; cefr_level?: string; order_index?: number } | null;
+          return {
+            id: l.id,
+            title: l.title,
+            estimatedMinutes: l.estimated_minutes,
+            unitOrder: unit?.order_index ?? 0,
+            lessonOrder: (l as { order_index?: number }).order_index ?? 0,
+            unitTitle: unit?.title,
+            cefrLevel: unit?.cefr_level,
+            lesson_competencies: l.lesson_competencies,
+          };
         });
     },
   });
 
-  const { data: mastery } = useQuery({
-    queryKey: ['mastery', user?.id],
+  const { data: lessonProgressRows = [] } = useQuery({
+    queryKey: ['lesson-progress', user?.id],
     enabled: Boolean(user?.id),
     queryFn: async () => {
       const { data } = await supabase
         .schema('core_learning')
-        .from('mastery_records')
-        .select('competency_id, mastery_score, evidence_count, status')
+        .from('lesson_progress')
+        .select('*')
         .eq('student_id', user!.id);
-      return data ?? [];
+      return (data ?? []) as LessonProgressRecord[];
+    },
+  });
+
+  const { data: todayStats } = useQuery({
+    queryKey: ['dashboard-today', user?.id, todayIso],
+    enabled: Boolean(user?.id),
+    queryFn: async () => {
+      const todayStartIso = `${todayIso}T00:00:00-03:00`;
+      const [presenceRes, prefsRes, vocabTodayRes, podcastTodayRes, aiTodayRes] = await Promise.all([
+        supabase
+          .schema('core_learning')
+          .from('daily_presence')
+          .select('seconds_spent')
+          .eq('student_id', user!.id)
+          .eq('activity_date', todayIso)
+          .maybeSingle(),
+        supabase
+          .schema('core_identity')
+          .from('student_preferences')
+          .select('daily_minutes_goal')
+          .eq('student_id', user!.id)
+          .maybeSingle(),
+        supabase
+          .schema('core_learning')
+          .from('vocabulary_progress')
+          .select('word_id', { count: 'exact', head: true })
+          .eq('student_id', user!.id)
+          .gte('last_reviewed_at', todayStartIso),
+        supabase
+          .schema('core_learning')
+          .from('podcast_progress')
+          .select('episode_id', { count: 'exact', head: true })
+          .eq('student_id', user!.id)
+          .gte('updated_at', todayStartIso),
+        supabase
+          .schema('core_ai')
+          .from('ai_interactions')
+          .select('id', { count: 'exact', head: true })
+          .eq('student_id', user!.id)
+          .gte('created_at', todayStartIso),
+      ]);
+
+      return {
+        todayMinutes: Math.round((presenceRes.data?.seconds_spent ?? 0) / 60),
+        dailyMinutesGoal: prefsRes.data?.daily_minutes_goal ?? 20,
+        vocabToday: vocabTodayRes.count ?? 0,
+        podcastsToday: podcastTodayRes.count ?? 0,
+        aiToday: aiTodayRes.count ?? 0,
+      };
     },
   });
 
@@ -131,18 +201,37 @@ export function DashboardPage() {
     },
   });
 
-  const masteryMap = new Map((mastery ?? []).map((m) => [m.competency_id, m]));
-  const recommendedLesson =
-    (nextDecision?.competencyId
-      ? (lessons ?? []).find((l) =>
-          (l.lesson_competencies as Array<{ competency_id: string }> | undefined)?.some(
-            (lc) => lc.competency_id === nextDecision.competencyId
-          )
-        )
-      : undefined) ?? lessons?.[0];
-  const masteredCount = (mastery ?? []).filter((m) => m.status === 'mastered').length;
+  const progressMap = new Map(lessonProgressRows.map((row) => [row.lesson_id, row]));
+  const trackState = computeLessonTrackState(lessons ?? [], progressMap, {
+    isAdmin: profile?.role === 'admin',
+  });
+  const recommendedLesson = trackState.currentItem;
+  const masteredCount = trackState.completedCount;
 
-  const totalReviews = (reviews?.length ?? 0) + (vocabStats?.due ?? 0);
+  const dueLessonReviews = trackState.items.filter((item) => {
+    const rev = item.progress?.review_marked_for;
+    return Boolean(rev && rev <= todayIso);
+  });
+  const lessonDoneToday = lessonProgressRows.some(
+    (r) =>
+      toSaoPauloDateIso(r.last_practiced_at) === todayIso ||
+      (r.completed_at && toSaoPauloDateIso(r.completed_at) === todayIso)
+  );
+  const vocabToday = todayStats?.vocabToday ?? 0;
+  const podcastsToday = todayStats?.podcastsToday ?? 0;
+  const aiToday = todayStats?.aiToday ?? 0;
+  const todayMinutes = todayStats?.todayMinutes ?? 0;
+  const dailyMinutesGoal = todayStats?.dailyMinutesGoal ?? 20;
+
+  const step1Done = lessonDoneToday;
+  const step2Done = vocabToday >= 10;
+  const step3Done = podcastsToday >= 1;
+  const step4Done = dueLessonReviews.length === 0 && aiToday >= 1;
+  const dailyStepsDone =
+    (step1Done ? 1 : 0) + (step2Done ? 1 : 0) + (step3Done ? 1 : 0) + (step4Done ? 1 : 0);
+
+  const totalReviews =
+    (reviews?.length ?? 0) + (vocabStats?.due ?? 0) + dueLessonReviews.length;
 
   return (
     <div className="space-y-5">
@@ -180,7 +269,7 @@ export function DashboardPage() {
             Lições
           </span>
           <span className="block mt-0.5 text-lg sm:text-2xl font-extrabold text-emerald-500">
-            {masteredCount}
+            {trackState.completedCount}/{trackState.totalCount || 0}
           </span>
         </Link>
 
@@ -231,7 +320,9 @@ export function DashboardPage() {
                 Seguir Lição
               </h3>
               <p className="text-[11px] sm:text-xs text-slate-600 dark:text-slate-300 line-clamp-2 leading-snug">
-                {recommendedLesson?.title ?? 'Trilha guiada CEFR'}
+                {recommendedLesson
+                  ? `Lição ${recommendedLesson.sequenceNumber} · ${recommendedLesson.title}`
+                  : 'Trilha guiada CEFR'}
               </p>
             </div>
             <span className="inline-flex items-center gap-1 text-[11px] sm:text-xs font-bold text-[#B68D1F] dark:text-[#D4AF37] group-hover:translate-x-0.5 transition">
@@ -319,33 +410,59 @@ export function DashboardPage() {
         </div>
       </section>
 
-      {/* Rotina Diária Guiada (~20 min) */}
+      {/* Seu Plano de Hoje (Checklist Vivo) + Atalho Ver meu Calendário */}
       <section className="rounded-2xl border border-slate-200 dark:border-[#1F4E79]/40 bg-white dark:bg-[#0B1F3B] p-4 sm:p-5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Sparkles className="h-4 w-4 text-[#D4AF37]" />
-            <h2 className="text-sm sm:text-base font-bold text-[#0B1F3B] dark:text-white">
-              O que fazer todo dia (~20 min)
-            </h2>
+          <div className="space-y-0.5">
+            <div className="flex items-center gap-2">
+              <Sparkles className="h-4 w-4 text-[#D4AF37]" />
+              <h2 className="text-sm sm:text-base font-bold text-[#0B1F3B] dark:text-white">
+                Seu Plano de Hoje (~{dailyMinutesGoal} min)
+              </h2>
+            </div>
+            <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-300">
+              {dailyStepsDone}/4 passos feitos hoje • {todayMinutes}/{dailyMinutesGoal} min estudados
+            </p>
           </div>
-          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-400">
-            <Clock className="h-3.5 w-3.5 text-[#D4AF37]" /> 4 passos simples
-          </span>
+          <Link
+            to="/schedule"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[#D4AF37]/60 bg-[#D4AF37]/15 px-3 py-1.5 text-[11px] sm:text-xs font-bold text-[#9A7B16] dark:text-[#D4AF37] hover:bg-[#D4AF37] hover:text-[#0B1F3B] transition shrink-0"
+          >
+            <Calendar className="h-3.5 w-3.5" />
+            Ver meu Calendário →
+          </Link>
+        </div>
+
+        <div className="h-1.5 w-full rounded-full bg-slate-200 dark:bg-[#06152B] overflow-hidden">
+          <div
+            className="h-full rounded-full bg-gradient-to-r from-[#D4AF37] to-[#22C9A4] transition-all duration-500"
+            style={{ width: `${Math.round((dailyStepsDone / 4) * 100)}%` }}
+          />
         </div>
 
         <div className="divide-y divide-slate-100 dark:divide-[#1F4E79]/30">
           <div className="py-2.5 flex items-center justify-between gap-3">
             <div className="flex items-start gap-2.5 min-w-0">
-              <span className="h-6 w-6 rounded-full bg-[#D4AF37]/20 text-[#D4AF37] text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">
-                1
+              <span
+                className={`h-6 w-6 rounded-full text-xs font-bold flex items-center justify-center shrink-0 mt-0.5 ${
+                  step1Done
+                    ? 'bg-emerald-500/20 text-emerald-500'
+                    : 'bg-[#D4AF37]/20 text-[#D4AF37]'
+                }`}
+              >
+                {step1Done ? <CheckCircle2 className="h-4 w-4" /> : '1'}
               </span>
               <div className="min-w-0">
                 <p className="text-xs sm:text-sm font-bold text-[#0B1F3B] dark:text-white">
-                  Aula do módulo <span className="font-normal text-slate-400">(~8 min)</span>
+                  {recommendedLesson
+                    ? `Lição ${recommendedLesson.sequenceNumber}: ${recommendedLesson.title}`
+                    : 'Lição da Trilha'}{' '}
+                  <span className="font-normal text-slate-400">(~8 min)</span>
                 </p>
                 <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-300 leading-snug">
-                  {nextDecision?.reason ||
-                    'Siga sua trilha CEFR para aprender estrutura e vocabulário em contexto.'}
+                  {step1Done
+                    ? 'Praticada hoje! Faça ≥ 70% no Exercício Final para liberar a próxima.'
+                    : `Meta: concluir as 4 etapas com ≥ ${PASSING_SCORE}% no Exercício Final.`}
                 </p>
               </div>
             </div>
@@ -353,21 +470,31 @@ export function DashboardPage() {
               to={recommendedLesson ? `/lessons/${recommendedLesson.id}` : '/courses'}
               className="shrink-0 rounded-lg bg-[#D4AF37] px-2.5 py-1.5 text-[11px] font-bold text-[#0B1F3B] hover:brightness-105 transition"
             >
-              Ir para aula
+              {recommendedLesson ? `Lição ${recommendedLesson.sequenceNumber}` : 'Ir para aula'}
             </Link>
           </div>
 
           <div className="py-2.5 flex items-center justify-between gap-3">
             <div className="flex items-start gap-2.5 min-w-0">
-              <span className="h-6 w-6 rounded-full bg-[#22C9A4]/20 text-[#22C9A4] text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">
-                2
+              <span
+                className={`h-6 w-6 rounded-full text-xs font-bold flex items-center justify-center shrink-0 mt-0.5 ${
+                  step2Done
+                    ? 'bg-emerald-500/20 text-emerald-500'
+                    : 'bg-[#22C9A4]/20 text-[#22C9A4]'
+                }`}
+              >
+                {step2Done ? <CheckCircle2 className="h-4 w-4" /> : '2'}
               </span>
               <div className="min-w-0">
                 <p className="text-xs sm:text-sm font-bold text-[#0B1F3B] dark:text-white">
-                  Vocabulário 2000 <span className="font-normal text-slate-400">(~5 min)</span>
+                  Vocabulário 2000 <span className="font-normal text-slate-400">({vocabToday}/10 hoje)</span>
                 </p>
                 <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-300 leading-snug">
-                  10 palavras novas ou revisões SRS. Ouça, pratique e avance rumo a 95% da fala.
+                  {step2Done
+                    ? 'Meta de palavras do dia concluída!'
+                    : vocabToday > 0
+                    ? `Faltam ${Math.max(0, 10 - vocabToday)} palavras para bater a meta de hoje.`
+                    : '10 palavras novas ou revisões SRS rumo a 95% da fala.'}
                 </p>
               </div>
             </div>
@@ -381,16 +508,24 @@ export function DashboardPage() {
 
           <div className="py-2.5 flex items-center justify-between gap-3">
             <div className="flex items-start gap-2.5 min-w-0">
-              <span className="h-6 w-6 rounded-full bg-amber-400/20 text-amber-400 text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">
-                3
+              <span
+                className={`h-6 w-6 rounded-full text-xs font-bold flex items-center justify-center shrink-0 mt-0.5 ${
+                  step3Done
+                    ? 'bg-emerald-500/20 text-emerald-500'
+                    : 'bg-amber-400/20 text-amber-400'
+                }`}
+              >
+                {step3Done ? <CheckCircle2 className="h-4 w-4" /> : '3'}
               </span>
               <div className="min-w-0">
                 <p className="text-xs sm:text-sm font-bold text-[#0B1F3B] dark:text-white">
                   Podcast real <span className="font-normal text-slate-400">(~5 min)</span>
                 </p>
                 <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-300 leading-snug">
-                  {recommendedPodcast?.title
-                    ? `${recommendedPodcast.title}: treine o ouvido com velocidade ajustável e Loop A-B.`
+                  {step3Done
+                    ? 'Listening de hoje concluído!'
+                    : recommendedPodcast?.title
+                    ? `${recommendedPodcast.title}: ouça com velocidade ajustável e Loop A-B.`
                     : 'Treine o ouvido com velocidade ajustável, Loop A-B e tradução ao clique.'}
                 </p>
               </div>
@@ -405,30 +540,52 @@ export function DashboardPage() {
 
           <div className="pt-2.5 flex items-center justify-between gap-3">
             <div className="flex items-start gap-2.5 min-w-0">
-              <span className="h-6 w-6 rounded-full bg-indigo-400/20 text-indigo-400 text-xs font-bold flex items-center justify-center shrink-0 mt-0.5">
-                4
+              <span
+                className={`h-6 w-6 rounded-full text-xs font-bold flex items-center justify-center shrink-0 mt-0.5 ${
+                  step4Done
+                    ? 'bg-emerald-500/20 text-emerald-500'
+                    : 'bg-indigo-400/20 text-indigo-400'
+                }`}
+              >
+                {step4Done ? <CheckCircle2 className="h-4 w-4" /> : '4'}
               </span>
               <div className="min-w-0">
                 <p className="text-xs sm:text-sm font-bold text-[#0B1F3B] dark:text-white">
-                  Conversação com IA <span className="font-normal text-slate-400">(~2+ min)</span>
+                  {dueLessonReviews.length > 0
+                    ? `Revisão marcada: ${dueLessonReviews[0].title}`
+                    : 'Revisões & Fala ao vivo'}{' '}
+                  <span className="font-normal text-slate-400">(~2+ min)</span>
                 </p>
                 <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-300 leading-snug">
-                  Fale em voz alta sobre sua lição ou episódio de hoje.
+                  {dueLessonReviews.length > 0
+                    ? `Você agendou esta revisão para ${formatShortDatePt(dueLessonReviews[0].progress!.review_marked_for!)}.`
+                    : step4Done
+                    ? 'Fala / revisão de hoje registrada!'
+                    : nextDecision?.reason || 'Fale em voz alta sobre sua lição ou episódio de hoje.'}
                 </p>
               </div>
             </div>
-            <Link
-              to="/tutor"
-              className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-[#1F4E79]/60 bg-slate-100 dark:bg-[#06152B] px-2.5 py-1.5 text-[11px] font-bold text-[#0B1F3B] dark:text-[#D4AF37] hover:border-[#D4AF37] transition"
-            >
-              <Bot className="h-3.5 w-3.5" /> Falar
-            </Link>
+            {dueLessonReviews.length > 0 ? (
+              <Link
+                to={`/lessons/${dueLessonReviews[0].id}`}
+                className="shrink-0 inline-flex items-center gap-1 rounded-lg bg-indigo-500/20 border border-indigo-400/50 px-2.5 py-1.5 text-[11px] font-bold text-indigo-600 dark:text-indigo-300 hover:bg-indigo-500/30 transition"
+              >
+                <Bookmark className="h-3.5 w-3.5" /> Revisar
+              </Link>
+            ) : (
+              <Link
+                to="/tutor"
+                className="shrink-0 inline-flex items-center gap-1 rounded-lg border border-[#1F4E79]/60 bg-slate-100 dark:bg-[#06152B] px-2.5 py-1.5 text-[11px] font-bold text-[#0B1F3B] dark:text-[#D4AF37] hover:border-[#D4AF37] transition"
+              >
+                <Bot className="h-3.5 w-3.5" /> Falar
+              </Link>
+            )}
           </div>
         </div>
 
         <div className="pt-2.5 border-t border-slate-100 dark:border-[#1F4E79]/30 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <span className="text-slate-500 dark:text-slate-300 font-medium">
-            Precisa entender as regras?
+          <span className="text-slate-500 dark:text-slate-300 font-medium inline-flex items-center gap-1">
+            <Clock className="h-3.5 w-3.5 text-[#D4AF37]" /> Precisa entender as regras?
           </span>
           <div className="flex flex-wrap items-center gap-2">
             <Link
@@ -454,56 +611,86 @@ export function DashboardPage() {
         cefrLevel={studentCefr}
       />
 
-      {/* Aulas Piloto Disponíveis */}
+      {/* Sua Sequência de Lições */}
       <div>
         <div className="flex items-center justify-between gap-2 mb-3">
           <h2 className="text-base font-semibold text-slate-900 dark:text-white flex items-center gap-2">
             <BookOpen className="h-4 w-4 text-blue-600" />
-            Unidades Piloto (A1 / A2)
+            Sua Sequência de Lições ({trackState.completedCount}/{trackState.totalCount})
           </h2>
           <Link
             to="/courses"
             className="inline-flex items-center gap-1 text-xs font-bold text-[#D4AF37] hover:underline"
           >
-            Ver todos os cursos <ArrowRight className="h-3.5 w-3.5" />
+            Ver trilha completa <ArrowRight className="h-3.5 w-3.5" />
           </Link>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {(lessons ?? []).map((lesson) => {
-            const unit = lesson.unit as { title?: string; cefr_level?: string } | null;
-            const compIds =
-              (lesson.lesson_competencies as Array<{ competency_id: string }> | undefined)?.map(
-                (lc) => lc.competency_id
-              ) ?? [];
-            const isMastered =
-              compIds.length > 0 && compIds.every((cid) => masteryMap.get(cid)?.status === 'mastered');
-            return (
-              <Link
-                key={lesson.id}
-                to={`/lessons/${lesson.id}`}
-                className={`group rounded-xl border p-5 transition ${
-                  isMastered
-                    ? 'border-emerald-500/40 bg-emerald-500/5 hover:border-emerald-500'
-                    : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-blue-500'
-                }`}
-              >
-                <div className="flex items-center justify-between mb-2">
-                  <span className="rounded-md bg-blue-600/10 px-2 py-0.5 text-xs font-semibold text-blue-600">
-                    {unit?.cefr_level ?? 'A1'}
+          {trackState.items.map((item) => {
+            const isMastered = item.isCompleted;
+            const isLocked = item.isLocked;
+            const isCurrent = item.isCurrent && !isMastered;
+            const cardContent = (
+              <>
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <span className="rounded-md bg-blue-600/10 px-2 py-0.5 text-xs font-semibold text-blue-600 dark:text-blue-400">
+                    Lição {item.sequenceNumber} · {item.lesson.cefrLevel ?? 'A1'}
                   </span>
                   {isMastered ? (
                     <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-500">
                       <CheckCircle2 className="h-3.5 w-3.5" />
-                      Dominada
+                      Concluída ({Math.round(item.bestScore)}%)
+                    </span>
+                  ) : isLocked ? (
+                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-slate-400">
+                      <Lock className="h-3.5 w-3.5" />
+                      Bloqueada
+                    </span>
+                  ) : isCurrent ? (
+                    <span className="rounded-md bg-[#D4AF37]/20 px-2 py-0.5 text-[11px] font-bold text-[#9A7B16] dark:text-[#D4AF37]">
+                      Atual
                     </span>
                   ) : (
-                    <span className="text-xs text-slate-500">{lesson.estimated_minutes} min</span>
+                    <span className="text-xs text-slate-500">
+                      {item.lesson.estimatedMinutes ?? 15} min
+                    </span>
                   )}
                 </div>
-                <h3 className="font-semibold text-slate-900 dark:text-white group-hover:text-blue-600 transition">
-                  {lesson.title}
+                <h3 className="font-semibold text-slate-900 dark:text-white group-hover:text-[#D4AF37] transition">
+                  {item.title}
                 </h3>
-                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{unit?.title}</p>
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                  {isLocked
+                    ? `Conclua a Lição ${item.sequenceNumber - 1} (≥ ${PASSING_SCORE}%) para liberar`
+                    : item.lesson.unitTitle}
+                </p>
+              </>
+            );
+
+            if (isLocked) {
+              return (
+                <div
+                  key={item.id}
+                  className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 p-5 opacity-75"
+                >
+                  {cardContent}
+                </div>
+              );
+            }
+
+            return (
+              <Link
+                key={item.id}
+                to={`/lessons/${item.id}`}
+                className={`group rounded-xl border p-5 transition ${
+                  isMastered
+                    ? 'border-emerald-500/40 bg-emerald-500/5 hover:border-emerald-500'
+                    : isCurrent
+                    ? 'border-[#D4AF37] bg-[#D4AF37]/5 dark:bg-slate-900 hover:brightness-105'
+                    : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-blue-500'
+                }`}
+              >
+                {cardContent}
               </Link>
             );
           })}

@@ -1,13 +1,19 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { CheckCircle2, Lock, Play, BookOpen, Globe, Lightbulb, Table2, ArrowRight } from 'lucide-react';
+import { CheckCircle2, Lock, Play, BookOpen, Globe, Lightbulb, Table2, ArrowRight, Calendar, Bookmark } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/features/auth/AuthContext';
 import { resolveLessonMedia } from '@/lib/pedagogicalMedia';
+import {
+  PASSING_SCORE,
+  computeLessonTrackState,
+  formatShortDatePt,
+  type LessonProgressRecord,
+} from '@/features/curriculum/lessonProgression';
 
 export function CoursesPage() {
-  const { user, refreshProfile } = useAuth();
+  const { user, profile: authProfile, refreshProfile } = useAuth();
   const queryClient = useQueryClient();
   const [selectedCourseId, setSelectedCourseId] = useState<string | null>(null);
 
@@ -47,7 +53,7 @@ export function CoursesPage() {
     queryKey: ['course-curriculum', activeCourseId, user?.id],
     enabled: Boolean(activeCourseId && user?.id),
     queryFn: async () => {
-      const [{ data: units }, { data: mastery }, { data: prereqs }] = await Promise.all([
+      const [{ data: units }, { data: lessonProgress }] = await Promise.all([
         supabase
           .schema('core_curriculum')
           .from('units')
@@ -57,16 +63,14 @@ export function CoursesPage() {
           .order('order_index', { ascending: true }),
         supabase
           .schema('core_learning')
-          .from('mastery_records')
-          .select('competency_id, mastery_score, status')
+          .from('lesson_progress')
+          .select('*')
           .eq('student_id', user!.id),
-        supabase.schema('core_curriculum').from('competency_prerequisites').select('*'),
       ]);
 
       return {
         units: units ?? [],
-        mastery: mastery ?? [],
-        prereqs: prereqs ?? [],
+        lessonProgress: (lessonProgress ?? []) as LessonProgressRecord[],
       };
     },
   });
@@ -96,13 +100,33 @@ export function CoursesPage() {
     queryClient.invalidateQueries({ queryKey: ['enrollment'] });
   };
 
-  const masteryMap = new Map((curriculumData?.mastery ?? []).map((m) => [m.competency_id, m]));
-  const prereqMap = new Map<string, string[]>();
-  for (const p of curriculumData?.prereqs ?? []) {
-    const list = prereqMap.get(p.competency_id) ?? [];
-    list.push(p.prerequisite_id);
-    prereqMap.set(p.competency_id, list);
-  }
+  const progressMap = new Map(
+    (curriculumData?.lessonProgress ?? []).map((row) => [row.lesson_id, row])
+  );
+  const flatCourseLessons = (curriculumData?.units ?? []).flatMap((unit) => {
+    const unitLessons = (unit.lessons as Array<{
+      id: string;
+      title: string;
+      order_index: number;
+      estimated_minutes: number;
+    }>) ?? [];
+    return unitLessons.map((lesson) => ({
+      id: lesson.id,
+      title: lesson.title,
+      unitOrder: unit.order_index ?? 0,
+      lessonOrder: lesson.order_index ?? 0,
+      cefrLevel: unit.cefr_level,
+      unitTitle: unit.title,
+      estimatedMinutes: lesson.estimated_minutes,
+    }));
+  });
+  const trackState = computeLessonTrackState(flatCourseLessons, progressMap, {
+    isAdmin: authProfile?.role === 'admin',
+  });
+  const trackPct =
+    trackState.totalCount > 0
+      ? Math.round((trackState.completedCount / trackState.totalCount) * 100)
+      : 0;
 
   return (
     <div className="space-y-6">
@@ -144,6 +168,65 @@ export function CoursesPage() {
           </div>
         </div>
       </div>
+
+      {/* Banner Sua Trilha de Estudo */}
+      {trackState.totalCount > 0 && (
+        <div className="rounded-2xl border border-[#D4AF37]/45 bg-white dark:bg-[#0B1F3B] p-4 sm:p-5 space-y-4 shadow-sm">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div className="space-y-1 min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-[#9A7B16] dark:text-[#D4AF37]">
+                  Sua Trilha de Estudo
+                </span>
+                <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
+                  {trackState.completedCount} de {trackState.totalCount} lições concluídas
+                </span>
+              </div>
+              <p className="text-xs text-slate-500 dark:text-slate-300">
+                Cada lição desbloqueia a próxima ao atingir <strong>≥ {PASSING_SCORE}%</strong> no Exercício Final.
+              </p>
+            </div>
+            <Link
+              to="/schedule"
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#D4AF37]/50 bg-[#D4AF37]/10 px-3.5 py-2 text-xs font-bold text-[#9A7B16] dark:text-[#D4AF37] hover:bg-[#D4AF37]/20 transition shrink-0"
+            >
+              <Calendar className="h-3.5 w-3.5" />
+              Ver meu Calendário →
+            </Link>
+          </div>
+
+          <div className="h-2 w-full rounded-full bg-slate-200 dark:bg-[#06152B] overflow-hidden">
+            <div
+              className="h-full rounded-full bg-gradient-to-r from-[#D4AF37] to-[#22C9A4] transition-all duration-500"
+              style={{ width: `${trackPct}%` }}
+            />
+          </div>
+
+          {trackState.currentItem && (
+            <div className="rounded-xl border border-[#D4AF37]/40 bg-[#D4AF37]/10 dark:bg-[#06152B]/80 p-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-[#9A7B16] dark:text-[#D4AF37]">
+                  {trackState.currentItem.isCompleted ? 'Trilha Concluída' : 'Lição Atual'}
+                </p>
+                <p className="text-sm font-bold text-[#0B1F3B] dark:text-white truncate">
+                  Lição {trackState.currentItem.sequenceNumber}: {trackState.currentItem.title}
+                </p>
+              </div>
+              <Link
+                to={`/lessons/${trackState.currentItem.id}`}
+                className="jvx-btn-primary inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-bold shrink-0"
+              >
+                <span>
+                  {trackState.currentItem.isCompleted
+                    ? 'Revisar Lição'
+                    : `Continuar Lição ${trackState.currentItem.sequenceNumber}`}
+                </span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </Link>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Atalhos rápidos de referência gramatical e verbal */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -237,14 +320,11 @@ export function CoursesPage() {
 
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                   {lessons.map((lesson) => {
-                    const compId = lesson.lesson_competencies?.[0]?.competency_id;
-                    const m = compId ? masteryMap.get(compId) : undefined;
-                    const isMastered = m?.status === 'mastered';
-                    const reqs = compId ? prereqMap.get(compId) ?? [] : [];
-                    const isLocked =
-                      reqs.length > 0 &&
-                      reqs.some((pid) => masteryMap.get(pid)?.status !== 'mastered') &&
-                      !isMastered;
+                    const trackItem = trackState.byId.get(lesson.id);
+                    const isMastered = Boolean(trackItem?.isCompleted);
+                    const isLocked = Boolean(trackItem?.isLocked);
+                    const isCurrent = Boolean(trackItem?.isCurrent && !isMastered);
+                    const reviewDate = trackItem?.progress?.review_marked_for;
                     const media = resolveLessonMedia(lesson.title);
 
                     return (
@@ -253,8 +333,10 @@ export function CoursesPage() {
                         className={`group rounded-2xl border overflow-hidden flex flex-col justify-between transition ${
                           isMastered
                             ? 'border-emerald-500/40 bg-emerald-500/5'
+                            : isCurrent
+                            ? 'border-[#D4AF37] bg-[#D4AF37]/5 dark:bg-[#06152B] shadow-md'
                             : isLocked
-                            ? 'border-slate-200 dark:border-[#1F4E79]/20 bg-slate-50 dark:bg-[#06152B]/60 opacity-75'
+                            ? 'border-slate-200 dark:border-[#1F4E79]/20 bg-slate-50 dark:bg-[#06152B]/60 opacity-80'
                             : 'border-slate-200 dark:border-[#1F4E79]/40 bg-[#F4F6FA]/50 dark:bg-[#06152B] hover:border-[#D4AF37]/60'
                         }`}
                       >
@@ -277,22 +359,26 @@ export function CoursesPage() {
 
                             {/* Badges superiores */}
                             <div className="absolute top-2.5 left-2.5 right-2.5 flex items-center justify-between gap-2 text-[11px]">
-                              <span className="inline-flex items-center gap-1 rounded-full bg-black/60 backdrop-blur-sm px-2.5 py-0.5 text-slate-200 font-medium">
+                              <span className="inline-flex items-center gap-1 rounded-full bg-black/70 backdrop-blur-sm px-2.5 py-0.5 text-white font-bold">
                                 <BookOpen className="h-3 w-3 text-[#D4AF37]" />
-                                {lesson.estimated_minutes} min
+                                Lição {trackItem?.sequenceNumber ?? lesson.order_index}
                               </span>
                               {isMastered ? (
                                 <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/90 px-2.5 py-0.5 font-semibold text-white shadow">
                                   <CheckCircle2 className="h-3 w-3" />
-                                  Dominada ({Number(m?.mastery_score ?? 0)}%)
+                                  Concluída ({Math.round(trackItem?.bestScore ?? 0)}%)
                                 </span>
                               ) : isLocked ? (
-                                <span className="inline-flex items-center gap-1 rounded-full bg-slate-900/80 px-2.5 py-0.5 text-slate-300">
+                                <span className="inline-flex items-center gap-1 rounded-full bg-slate-900/85 px-2.5 py-0.5 text-slate-200 font-semibold">
                                   <Lock className="h-3 w-3" />
                                   Bloqueada
                                 </span>
-                              ) : (
+                              ) : isCurrent ? (
                                 <span className="rounded-full bg-[#D4AF37] px-2.5 py-0.5 font-bold text-[#0B1F3B] shadow">
+                                  Lição Atual
+                                </span>
+                              ) : (
+                                <span className="rounded-full bg-blue-500/90 px-2.5 py-0.5 font-bold text-white shadow">
                                   Disponível
                                 </span>
                               )}
@@ -300,14 +386,25 @@ export function CoursesPage() {
 
                             {/* Tag do Cenário */}
                             <span className="absolute bottom-2 left-3 text-[10px] font-semibold uppercase tracking-wider text-[#D4AF37]">
-                              {media.scenarioLabel}
+                              {media.scenarioLabel} • {lesson.estimated_minutes} min
                             </span>
                           </div>
 
-                          <div className="p-4 pb-2">
+                          <div className="p-4 pb-2 space-y-1.5">
                             <h3 className="font-bold text-sm text-[#0B1F3B] dark:text-white leading-snug">
                               {lesson.title}
                             </h3>
+                            {reviewDate && (
+                              <span className="inline-flex items-center gap-1 rounded-md bg-indigo-500/15 px-2 py-0.5 text-[10px] font-semibold text-indigo-600 dark:text-indigo-300">
+                                <Bookmark className="h-3 w-3" />
+                                Revisão: {formatShortDatePt(reviewDate)}
+                              </span>
+                            )}
+                            {isLocked && (
+                              <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
+                                Conclua a Lição {(trackItem?.sequenceNumber ?? 2) - 1} (≥ {PASSING_SCORE}%) para desbloquear.
+                              </p>
+                            )}
                           </div>
                         </div>
 
@@ -317,12 +414,12 @@ export function CoursesPage() {
                               to={`/lessons/${lesson.id}`}
                               className={`w-full inline-flex items-center justify-center gap-1.5 rounded-xl py-2 px-3 text-xs font-semibold transition ${
                                 isMastered
-                                  ? 'border border-emerald-500/40 text-emerald-500 hover:bg-emerald-500/10'
+                                  ? 'border border-emerald-500/40 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10'
                                   : 'jvx-btn-primary'
                               }`}
                             >
                               <Play className="h-3 w-3" />
-                              {isMastered ? 'Revisar Lição' : 'Estudar Agora'}
+                              {isMastered ? 'Revisar Lição' : 'Estudar Agora →'}
                             </Link>
                           </div>
                         )}
