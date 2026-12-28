@@ -4,6 +4,7 @@ import {
   BookOpen,
   BookOpenCheck,
   Bot,
+  Calculator,
   Calendar,
   ChevronRight,
   Gem,
@@ -180,6 +181,24 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <>
                   <Lightbulb className={`h-4 w-4 shrink-0 ${isActive ? 'text-[#0B1F3B]' : 'text-amber-400'}`} />
                   <span>Gramática & Regras</span>
+                </>
+              )}
+            </NavLink>
+
+            <NavLink
+              to="/essentials"
+              className={({ isActive }) =>
+                `flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition ${
+                  isActive
+                    ? 'bg-[#D4AF37] text-[#0B1F3B] shadow-sm'
+                    : 'text-[#0B1F3B]/80 dark:text-slate-200 hover:bg-[#F4F6FA] dark:hover:bg-[#1F4E79]/40'
+                }`
+              }
+            >
+              {({ isActive }) => (
+                <>
+                  <Calculator className={`h-4 w-4 shrink-0 ${isActive ? 'text-[#0B1F3B]' : 'text-sky-400'}`} />
+                  <span>Fundamentos (Números & Horas)</span>
                 </>
               )}
             </NavLink>
@@ -393,6 +412,19 @@ export function AppShell({ children }: { children: ReactNode }) {
                 >
                   <Lightbulb className="h-4 w-4 text-amber-400" />
                   <span>Gramática & Regras</span>
+                </NavLink>
+                <NavLink
+                  to="/essentials"
+                  className={({ isActive }) =>
+                    `flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition ${
+                      isActive
+                        ? 'bg-[#D4AF37] text-[#0B1F3B]'
+                        : 'text-[#0B1F3B]/80 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1F4E79]/40'
+                    }`
+                  }
+                >
+                  <Calculator className="h-4 w-4 text-sky-400" />
+                  <span>Fundamentos (Números & Horas)</span>
                 </NavLink>
                 <NavLink
                   to="/skills"

@@ -7,6 +7,7 @@ import {
   BookOpen,
   BookOpenCheck,
   Bot,
+  Calculator,
   Calendar,
   CheckCircle2,
   Clock,
@@ -588,6 +589,12 @@ export function DashboardPage() {
             <Clock className="h-3.5 w-3.5 text-[#D4AF37]" /> Precisa entender as regras?
           </span>
           <div className="flex flex-wrap items-center gap-2">
+            <Link
+              to="/essentials"
+              className="inline-flex items-center gap-1 rounded-lg border border-sky-400/40 bg-sky-500/10 px-2.5 py-1 text-[11px] font-bold text-sky-600 dark:text-sky-300 hover:bg-sky-500/20 transition"
+            >
+              <Calculator className="h-3.5 w-3.5" /> Fundamentos (Números & Horas)
+            </Link>
             <Link
               to="/grammar"
               className="inline-flex items-center gap-1 rounded-lg border border-[#D4AF37]/40 bg-[#D4AF37]/10 px-2.5 py-1 text-[11px] font-bold text-[#D4AF37] hover:bg-[#D4AF37]/20 transition"

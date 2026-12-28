@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
-import { CheckCircle2, Lock, Play, BookOpen, Globe, Lightbulb, Table2, ArrowRight, Calendar, Bookmark } from 'lucide-react';
+import { CheckCircle2, Lock, Play, BookOpen, Globe, Lightbulb, Table2, ArrowRight, Calendar, Bookmark, Calculator } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/features/auth/AuthContext';
 import { resolveLessonMedia } from '@/lib/pedagogicalMedia';
@@ -229,7 +229,26 @@ export function CoursesPage() {
       )}
 
       {/* Atalhos rápidos de referência gramatical e verbal */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <Link
+          to="/essentials"
+          className="group rounded-2xl border border-sky-400/40 bg-white dark:bg-[#0B1F3B] p-4 hover:border-sky-400 transition flex items-center justify-between gap-3"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="h-10 w-10 rounded-xl bg-sky-500/15 text-sky-400 flex items-center justify-center shrink-0">
+              <Calculator className="h-5 w-5" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-sm font-bold text-[#0B1F3B] dark:text-white truncate">
+                Fundamentos Práticos
+              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-300 truncate">
+                Números, dinheiro, horas & reflexo
+              </p>
+            </div>
+          </div>
+          <ArrowRight className="h-4 w-4 text-sky-400 shrink-0 group-hover:translate-x-0.5 transition" />
+        </Link>
         <Link
           to="/grammar"
           className="group rounded-2xl border border-[#D4AF37]/40 bg-white dark:bg-[#0B1F3B] p-4 hover:border-[#D4AF37] transition flex items-center justify-between gap-3"
