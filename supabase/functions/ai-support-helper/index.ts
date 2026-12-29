@@ -79,7 +79,18 @@ Deno.serve(async (req) => {
         .maybeSingle(),
     ]);
 
-    if (threadErr || !thread) {
+    if (threadErr) {
+      console.error('[ai-support-helper] thread query error:', threadErr);
+      return new Response(
+        JSON.stringify({ error: `Erro ao carregar atendimento: ${threadErr.message}` }),
+        {
+          status: 500,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        }
+      );
+    }
+
+    if (!thread) {
       return new Response(JSON.stringify({ error: 'Atendimento não encontrado.' }), {
         status: 404,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
@@ -93,13 +104,24 @@ Deno.serve(async (req) => {
       });
     }
 
-    const { data: recentMsgs = [] } = await adminClient
+    const { data: recentMsgs = [], error: msgsErr } = await adminClient
       .schema('core_learning')
       .from('support_messages')
       .select('id, sender_role, body, attachment_url, created_at')
       .eq('thread_id', threadId)
       .order('created_at', { ascending: false })
       .limit(12);
+
+    if (msgsErr) {
+      console.error('[ai-support-helper] messages query error:', msgsErr);
+      return new Response(
+        JSON.stringify({ error: `Erro ao carregar mensagens: ${msgsErr.message}` }),
+        {
+          status: 500,
+          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        }
+      );
+    }
 
     const historyAsc = [...(recentMsgs ?? [])].reverse();
     const latestStudentMsg = [...historyAsc]
@@ -286,7 +308,7 @@ Diretrizes:
       throw new Error(`Falha ao salvar resposta da IA: ${insertErr.message}`);
     }
 
-    await adminClient
+    const { error: updateErr } = await adminClient
       .schema('core_learning')
       .from('support_threads')
       .update({
@@ -296,6 +318,10 @@ Diretrizes:
         unread_by_admin: 0,
       })
       .eq('id', threadId);
+
+    if (updateErr) {
+      console.error('[ai-support-helper] thread update error:', updateErr);
+    }
 
     const pricing = GEMINI_COST_PER_1M[modelUsed] ?? { in: 0.15, out: 0.60 };
     const estimatedCostUsd = Number(
