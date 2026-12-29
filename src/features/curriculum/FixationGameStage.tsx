@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, Award, CheckCircle2, Flame, RotateCcw, Trophy, Volume2, XCircle } from 'lucide-react';
+import { ArrowRight, Award, CheckCircle2, Flame, RotateCcw, Target, Trophy, XCircle } from 'lucide-react';
+import { SpotlightAudioButton } from '@/components/ui';
 import type { FixationChallenge } from './lessonPedagogy';
 
 interface FixationGameStageProps {
@@ -34,13 +35,21 @@ export function FixationGameStage({
   const [selectedOption, setSelectedOption] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<'correct' | 'wrong' | null>(null);
   const [finished, setFinished] = useState(false);
+  const [heardForKey, setHeardForKey] = useState<string | null>(null);
 
   const current = challenges[idx];
+  const challengeKey = `${roundNumber}-${idx}-${current?.audioText ?? ''}`;
+  const heardCurrentAudio = heardForKey === challengeKey;
 
   const builtSentence = useMemo(() => {
     if (!current?.tokens) return '';
     return selectedTokens.map((i) => current.tokens![i]).join(' ');
   }, [current, selectedTokens]);
+
+  const handlePlayCurrentAudio = (text: string) => {
+    setHeardForKey(challengeKey);
+    onPlay(text);
+  };
 
   const resetGame = () => {
     onReplayNewRound?.();
@@ -52,6 +61,7 @@ export function FixationGameStage({
     setSelectedOption(null);
     setFeedback(null);
     setFinished(false);
+    setHeardForKey(null);
   };
 
   if (!challenges.length) {
@@ -157,7 +167,7 @@ export function FixationGameStage({
           <button
             type="button"
             onClick={onComplete}
-            className="flex-1 jvx-btn-primary px-5 py-2.5 text-sm cursor-pointer"
+            className="flex-1 jvx-btn-primary jvx-spotlight-ring px-5 py-2.5 text-sm cursor-pointer"
           >
             Etapa 3: Teacher IA →
           </button>
@@ -176,6 +186,27 @@ export function FixationGameStage({
       </div>
     );
   }
+
+  const orderComplete =
+    current.type === 'order' &&
+    Boolean(current.tokens?.length) &&
+    selectedTokens.length === current.tokens!.length;
+
+  const actionCue = feedback
+    ? `Confira o feedback abaixo e toque em "${idx + 1 >= challenges.length ? 'Ver Resultado & Medalha' : 'Próximo Desafio'}".`
+    : current.type === 'listen'
+      ? heardCurrentAudio
+        ? 'Passo 2 de 2: Agora toque na tradução correta abaixo.'
+        : 'Passo 1 de 2: Toque no botão em destaque abaixo para ouvir o áudio da frase.'
+      : current.type === 'order'
+        ? orderComplete
+          ? 'Frase montada! Toque em "Verificar Resposta" abaixo.'
+          : 'Toque nas palavras na ordem correta para montar a frase (você pode ouvir o áudio de apoio).'
+        : 'Leia a frase (ou ouça o áudio) e toque na palavra que completa a lacuna.';
+
+  const cueDone = Boolean(
+    feedback || (current.type === 'listen' && heardCurrentAudio) || orderComplete
+  );
 
   return (
     <div className="flex-1 flex flex-col overflow-hidden">
@@ -199,23 +230,57 @@ export function FixationGameStage({
       </div>
 
       {/* Corpo do Desafio */}
-      <div className="flex-1 p-6 flex flex-col justify-between overflow-y-auto space-y-5">
+      <div className="flex-1 p-5 sm:p-6 flex flex-col justify-between overflow-y-auto space-y-5">
         <div className="space-y-4">
-          <p className="text-sm font-semibold text-slate-800 dark:text-slate-100">{current.promptPt}</p>
+          <div
+            className={`jvx-action-cue ${
+              cueDone
+                ? '!border-[#22C9A4]/45 !bg-[#22C9A4]/12 !text-[#0F6E58] dark:!text-[#7CE8CE]'
+                : ''
+            }`}
+          >
+            <Target className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>{actionCue}</span>
+          </div>
+
+          <p className="text-sm font-semibold text-slate-800 dark:text-slate-100 text-center sm:text-left">
+            {current.promptPt}
+          </p>
 
           {current.audioText && (
-            <button
-              type="button"
-              onClick={() => onPlay(current.audioText!)}
-              className="inline-flex items-center gap-2 rounded-xl border border-[#1F4E79]/60 bg-[#06152B] px-4 py-2.5 text-xs font-semibold text-[#D4AF37] hover:bg-[#1F4E79]/30 transition"
+            <div
+              className={
+                current.type === 'listen'
+                  ? 'flex flex-col items-center py-2'
+                  : 'flex justify-center'
+              }
             >
-              <Volume2 className={`h-4 w-4 ${playingText === current.audioText ? 'animate-pulse' : ''}`} />
-              {current.type === 'listen' ? 'Ouvir frase em áudio' : 'Ouvir pronúncia'}
-            </button>
+              <SpotlightAudioButton
+                size={current.type === 'listen' ? 'lg' : 'md'}
+                highlighted={current.type === 'listen' && !heardCurrentAudio && !feedback}
+                heard={heardCurrentAudio}
+                isPlaying={playingText === current.audioText}
+                label={
+                  current.type === 'listen'
+                    ? heardCurrentAudio
+                      ? 'Ouvir frase novamente'
+                      : 'Ouça o áudio'
+                    : 'Ouvir frase de apoio'
+                }
+                sublabel={
+                  current.type === 'listen'
+                    ? heardCurrentAudio
+                      ? 'Toque para repetir se precisar'
+                      : 'Toque aqui primeiro'
+                    : undefined
+                }
+                onClick={() => handlePlayCurrentAudio(current.audioText!)}
+              />
+            </div>
           )}
 
           {current.type === 'cloze' && current.clozeSentence && (
-            <div className="rounded-xl border border-slate-200 dark:border-[#1F4E79]/50 bg-slate-50 dark:bg-[#06152B] p-4 text-base font-semibold tracking-wide text-slate-900 dark:text-white">
+            <div className="rounded-xl border border-slate-200 dark:border-[#1F4E79]/50 bg-slate-50 dark:bg-[#06152B] p-4 text-base font-semibold tracking-wide text-slate-900 dark:text-white text-center">
               {current.clozeSentence}
             </div>
           )}
@@ -232,7 +297,7 @@ export function FixationGameStage({
                       type="button"
                       disabled={Boolean(feedback)}
                       onClick={() => setSelectedTokens((prev) => prev.filter((i) => i !== tokenIdx))}
-                      className="rounded-lg bg-[#D4AF37] text-[#0B1F3B] px-3 py-1.5 text-xs font-bold shadow-sm"
+                      className="rounded-lg bg-[#D4AF37] text-[#0B1F3B] px-3 py-1.5 text-xs font-bold shadow-sm cursor-pointer"
                     >
                       {current.tokens![tokenIdx]}
                     </button>
@@ -249,7 +314,7 @@ export function FixationGameStage({
                       type="button"
                       disabled={used || Boolean(feedback)}
                       onClick={() => setSelectedTokens((prev) => [...prev, tokenIdx])}
-                      className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+                      className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
                         used
                           ? 'opacity-30 border-slate-700 bg-slate-800 text-slate-500'
                           : 'border-slate-300 dark:border-[#1F4E79] bg-white dark:bg-[#06152B] text-slate-800 dark:text-slate-100 hover:border-[#D4AF37]'
@@ -264,11 +329,19 @@ export function FixationGameStage({
           )}
 
           {(current.type === 'listen' || current.type === 'cloze') && current.options && (
-            <div className="space-y-2.5">
+            <div
+              className={`space-y-2.5 transition-opacity duration-200 ${
+                current.type === 'listen' && !heardCurrentAudio && !feedback
+                  ? 'opacity-75'
+                  : 'opacity-100'
+              }`}
+            >
               {current.options.map((opt) => {
                 const isSelected = selectedOption === opt.label;
                 let style =
-                  'border-slate-200 dark:border-[#1F4E79]/50 bg-slate-50 dark:bg-[#06152B] text-slate-800 dark:text-slate-100 hover:border-[#D4AF37]';
+                  current.type === 'listen' && heardCurrentAudio && !feedback
+                    ? 'border-[#22C9A4]/45 bg-slate-50 dark:bg-[#06152B] text-slate-800 dark:text-slate-100 hover:border-[#D4AF37]'
+                    : 'border-slate-200 dark:border-[#1F4E79]/50 bg-slate-50 dark:bg-[#06152B] text-slate-800 dark:text-slate-100 hover:border-[#D4AF37]';
                 if (feedback) {
                   if (opt.isCorrect) {
                     style = 'border-emerald-500 bg-emerald-500/15 text-emerald-400';
@@ -282,7 +355,7 @@ export function FixationGameStage({
                     type="button"
                     disabled={Boolean(feedback)}
                     onClick={() => handleSelectOption(opt.label, opt.isCorrect)}
-                    className={`w-full text-left rounded-xl border px-4 py-3 text-sm font-medium transition ${style}`}
+                    className={`w-full text-left rounded-xl border px-4 py-3 text-sm font-medium transition cursor-pointer ${style}`}
                   >
                     {opt.label}
                   </button>
@@ -323,7 +396,9 @@ export function FixationGameStage({
               type="button"
               disabled={selectedTokens.length === 0}
               onClick={handleCheckOrder}
-              className="w-full jvx-btn-primary disabled:opacity-50 py-2.5 text-sm"
+              className={`w-full jvx-btn-primary disabled:opacity-50 py-2.5 text-sm cursor-pointer ${
+                orderComplete ? 'jvx-spotlight-ring shadow-md' : ''
+              }`}
             >
               Verificar Resposta
             </button>
@@ -331,7 +406,7 @@ export function FixationGameStage({
             <button
               type="button"
               onClick={handleNext}
-              className="w-full jvx-btn-primary py-2.5 text-sm"
+              className="w-full jvx-btn-primary jvx-spotlight-ring py-2.5 text-sm cursor-pointer"
             >
               {idx + 1 >= challenges.length ? 'Ver Resultado & Medalha →' : 'Próximo Desafio →'}
             </button>

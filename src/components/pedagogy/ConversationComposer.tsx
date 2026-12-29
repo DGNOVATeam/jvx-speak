@@ -1,5 +1,5 @@
 import type { RefObject } from 'react';
-import { Mic, MicOff, Send } from 'lucide-react';
+import { Mic, MicOff, Send, Target } from 'lucide-react';
 import { cn } from '@/lib/cn';
 
 export interface ConversationComposerProps {
@@ -15,8 +15,8 @@ export interface ConversationComposerProps {
 }
 
 /**
- * Barra de resposta moderna da Etapa 3 com destaque para interação por voz (Speaking)
- * e entrada por teclado, compatível com 320px, 390px e teclado virtual.
+ * Barra de resposta moderna da Etapa 3 com destaque para a próxima ação
+ * (falar no microfone quando vazio, ou enviar quando houver texto).
  */
 export function ConversationComposer({
   input,
@@ -30,9 +30,30 @@ export function ConversationComposer({
   onSubmit,
 }: ConversationComposerProps) {
   const listeningChat = isListening && micTarget === 'chat';
+  const hasInput = input.trim().length > 0;
+  const spotlightMic = !listeningChat && !isTranscribing && !isSending && !hasInput;
+  const spotlightSend = !isSending && hasInput;
+
+  const cueText = listeningChat
+    ? 'Gravando... fale em voz alta e toque novamente para encerrar.'
+    : isTranscribing
+      ? 'Transcrevendo sua fala...'
+      : hasInput
+        ? 'Pronto! Toque no botão dourado de enviar para o Teacher IA avaliar.'
+        : 'Sua vez: toque em "Falar resposta" para praticar falando ou digite abaixo.';
 
   return (
     <div className="border-t border-slate-200 dark:border-[var(--jvx-border-subtle)] bg-slate-50/90 dark:bg-[#091D34] p-3 sm:p-4 space-y-2.5">
+      <div
+        className={cn(
+          'jvx-action-cue',
+          hasInput && !listeningChat && 'border-[#22C9A4]/45 bg-[#22C9A4]/10 text-[#0F6E58] dark:text-[#7CE8CE]'
+        )}
+      >
+        <Target className="h-3.5 w-3.5 shrink-0 text-[#9A7B16] dark:text-[var(--jvx-gold)]" aria-hidden="true" />
+        <span>{cueText}</span>
+      </div>
+
       {/* Atalho de voz destacado no mobile para priorizar prática oral */}
       <div className="sm:hidden flex items-center justify-center">
         <button
@@ -41,10 +62,12 @@ export function ConversationComposer({
           disabled={isTranscribing}
           aria-pressed={listeningChat}
           className={cn(
-            'w-full inline-flex items-center justify-center gap-2 rounded-xl border px-4 py-2.5 min-h-[46px] text-xs font-bold transition cursor-pointer',
+            'w-full inline-flex items-center justify-center gap-2 rounded-xl border px-4 py-2.5 min-h-[48px] text-xs font-bold transition cursor-pointer',
             listeningChat
               ? 'bg-rose-600 border-rose-500 text-white animate-pulse shadow-sm'
-              : 'border-[var(--jvx-gold)]/60 bg-[var(--jvx-gold)]/12 text-[#9A7B16] dark:text-[var(--jvx-gold)] hover:bg-[var(--jvx-gold)]/20'
+              : spotlightMic
+                ? 'border-[#F8E7A6] bg-gradient-to-r from-[#D4AF37] to-[#E5C158] text-[#0B1F3B] shadow-md jvx-spotlight-ring hover:brightness-105'
+                : 'border-[var(--jvx-gold)]/60 bg-[var(--jvx-gold)]/12 text-[#9A7B16] dark:text-[var(--jvx-gold)] hover:bg-[var(--jvx-gold)]/20'
           )}
         >
           {listeningChat ? (
@@ -80,7 +103,9 @@ export function ConversationComposer({
             'hidden sm:inline-flex h-11 w-11 items-center justify-center rounded-full border-2 transition shrink-0 cursor-pointer',
             listeningChat
               ? 'bg-rose-600 border-rose-500 text-white animate-pulse shadow-md'
-              : 'border-[var(--jvx-gold)]/70 bg-[var(--jvx-gold)]/15 text-[#9A7B16] dark:text-[var(--jvx-gold)] hover:bg-[var(--jvx-gold)] hover:text-[var(--jvx-navy)]'
+              : spotlightMic
+                ? 'border-[#F8E7A6] bg-gradient-to-br from-[#D4AF37] to-[#E5C158] text-[#0B1F3B] shadow-md jvx-spotlight-ring hover:brightness-105'
+                : 'border-[var(--jvx-gold)]/70 bg-[var(--jvx-gold)]/15 text-[#9A7B16] dark:text-[var(--jvx-gold)] hover:bg-[var(--jvx-gold)] hover:text-[var(--jvx-navy)]'
           )}
         >
           {listeningChat ? (
@@ -111,9 +136,12 @@ export function ConversationComposer({
 
         <button
           type="submit"
-          disabled={isSending || !input.trim()}
+          disabled={isSending || !hasInput}
           aria-label="Enviar mensagem para o Tutor IA"
-          className="jvx-btn-primary disabled:opacity-50 inline-flex h-11 w-11 sm:w-auto sm:px-4 items-center justify-center gap-1.5 shrink-0 cursor-pointer"
+          className={cn(
+            'jvx-btn-primary disabled:opacity-50 inline-flex h-11 w-11 sm:w-auto sm:px-4 items-center justify-center gap-1.5 shrink-0 cursor-pointer',
+            spotlightSend && 'jvx-spotlight-ring shadow-md'
+          )}
         >
           <Send className="h-4 w-4 shrink-0" aria-hidden="true" />
           <span className="hidden md:inline text-xs font-bold">Enviar</span>

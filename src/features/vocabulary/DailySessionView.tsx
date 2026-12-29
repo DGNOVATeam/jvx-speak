@@ -20,7 +20,13 @@ import {
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { prefetchAudio, speakEnglish, startSpeechRecognition, type SpeechRecognitionHandle } from '@/lib/speech';
-import { ContentCard, PrimaryButton, SecondaryButton, StatusBadge } from '@/components/ui';
+import {
+  ContentCard,
+  PrimaryButton,
+  SecondaryButton,
+  SpotlightAudioButton,
+  StatusBadge,
+} from '@/components/ui';
 import {
   calculateNextReview,
   checkSpokenMatch,
@@ -64,6 +70,7 @@ export function DailySessionView({
   // Challenge state
   const [challengeResult, setChallengeResult] = useState<'correct' | 'wrong' | null>(null);
   const [selectedChoice, setSelectedChoice] = useState<string | null>(null);
+  const [heardListenAudio, setHeardListenAudio] = useState(false);
   const [recording, setRecording] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
   const [spokenText, setSpokenText] = useState('');
@@ -168,6 +175,7 @@ export function DailySessionView({
     setShowTranslation(false);
     setChallengeResult(null);
     setSelectedChoice(null);
+    setHeardListenAudio(false);
     setSpokenText('');
     setMicError(null);
   };
@@ -729,16 +737,34 @@ export function DailySessionView({
                 <p className="text-sm text-slate-500 dark:text-slate-300">
                   Ouça o áudio sem olhar a palavra e escolha o significado correto:
                 </p>
-                <div className="flex justify-center gap-2">
-                  <PrimaryButton onClick={() => void playAudio(currentWord.word, 'l-play', 1.0)}>
-                    <Volume2 className="h-4 w-4" /> Ouvir 1.0x
-                  </PrimaryButton>
-                  <SecondaryButton onClick={() => void playAudio(currentWord.word, 'l-slow', 0.75)}>
-                    <Headphones className="h-4 w-4" /> Lento
+                <div className="flex flex-wrap items-center justify-center gap-2.5">
+                  <SpotlightAudioButton
+                    size="md"
+                    highlighted={!challengeResult && !heardListenAudio}
+                    heard={heardListenAudio}
+                    isPlaying={playingKey === 'l-play'}
+                    label="Ouça a palavra (1.0x)"
+                    sublabel="Toque para ouvir"
+                    onClick={() => {
+                      setHeardListenAudio(true);
+                      void playAudio(currentWord.word, 'l-play', 1.0);
+                    }}
+                  />
+                  <SecondaryButton
+                    onClick={() => {
+                      setHeardListenAudio(true);
+                      void playAudio(currentWord.word, 'l-slow', 0.75);
+                    }}
+                  >
+                    <Headphones className="h-4 w-4" /> Lento 0.75x
                   </SecondaryButton>
                 </div>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div
+                className={`grid grid-cols-1 sm:grid-cols-2 gap-3 transition-opacity duration-200 ${
+                  !heardListenAudio && !challengeResult ? 'opacity-75' : 'opacity-100'
+                }`}
+              >
                 {choices.map((opt) => {
                   const isCorrectOpt = opt.id === currentWord.id;
                   const picked = selectedChoice === opt.id;

@@ -27,6 +27,7 @@ import {
   PrimaryButton,
   SecondaryButton,
   SpeechSpeedControl,
+  SpotlightAudioButton,
 } from '@/components/ui';
 import {
   prefetchAudio,
@@ -107,6 +108,7 @@ export function EssentialsPage() {
   const [drills, setDrills] = useState<ReflexDrillItem[]>([]);
   const [drillIdx, setDrillIdx] = useState(0);
   const [selectedOpt, setSelectedOpt] = useState<string | null>(null);
+  const [heardDrillAudio, setHeardDrillAudio] = useState(false);
   const [score, setScore] = useState(0);
   const [drillDone, setDrillDone] = useState(false);
   const [listening, setListening] = useState(false);
@@ -177,6 +179,7 @@ export function EssentialsPage() {
     setDrills(list);
     setDrillIdx(0);
     setSelectedOpt(null);
+    setHeardDrillAudio(false);
     setScore(0);
     setDrillDone(false);
     setSpokenText('');
@@ -223,6 +226,7 @@ export function EssentialsPage() {
   const handleNextDrill = () => {
     stopMic();
     setSelectedOpt(null);
+    setHeardDrillAudio(false);
     setSpokenText('');
     setSpokenResult(null);
     setMicError(null);
@@ -406,22 +410,47 @@ export function EssentialsPage() {
           </div>
         ) : (
           <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-sm font-bold text-[#0B1F3B] dark:text-white">
-                {currentDrill.promptPt}
-              </p>
-              <button
-                type="button"
-                onClick={() => void playAudio(currentDrill.audioText, `d-${currentDrill.id}`)}
-                className={`inline-flex items-center gap-2 rounded-xl bg-[#D4AF37] px-4 py-2 text-xs font-bold text-[#0B1F3B] hover:brightness-105 transition cursor-pointer ${
-                  playingKey === `d-${currentDrill.id}` ? 'animate-pulse' : ''
-                }`}
-              >
-                <Volume2 className="h-4 w-4" /> Ouvir áudio
-              </button>
+            <div
+              className={`jvx-action-cue ${
+                heardDrillAudio && selectedOpt === null
+                  ? '!border-[#22C9A4]/45 !bg-[#22C9A4]/12 !text-[#0F6E58] dark:!text-[#7CE8CE]'
+                  : ''
+              }`}
+            >
+              <Headphones className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>
+                {selectedOpt !== null
+                  ? 'Confira a explicação abaixo e avance para a próxima rodada.'
+                  : heardDrillAudio
+                    ? 'Passo 2 de 2: Agora escolha a resposta correta abaixo.'
+                    : 'Passo 1 de 2: Toque em "Ouça o áudio" em destaque para escutar.'}
+              </span>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <p className="text-sm font-bold text-[#0B1F3B] dark:text-white text-center">
+              {currentDrill.promptPt}
+            </p>
+
+            <div className="flex flex-col items-center py-1">
+              <SpotlightAudioButton
+                size="lg"
+                highlighted={!heardDrillAudio && selectedOpt === null}
+                heard={heardDrillAudio}
+                isPlaying={playingKey === `d-${currentDrill.id}`}
+                label={heardDrillAudio ? 'Ouvir novamente' : 'Ouça o áudio'}
+                sublabel={heardDrillAudio ? 'Toque para repetir' : 'Toque aqui para escutar'}
+                onClick={() => {
+                  setHeardDrillAudio(true);
+                  void playAudio(currentDrill.audioText, `d-${currentDrill.id}`);
+                }}
+              />
+            </div>
+
+            <div
+              className={`grid grid-cols-1 sm:grid-cols-2 gap-2.5 transition-opacity duration-200 ${
+                !heardDrillAudio && selectedOpt === null ? 'opacity-75' : 'opacity-100'
+              }`}
+            >
               {currentDrill.options.map((opt) => {
                 const isSelected = selectedOpt === opt;
                 const isCorrect = opt === currentDrill.correctOption;
@@ -457,7 +486,11 @@ export function EssentialsPage() {
                   {currentDrill.explanationPt} (Áudio: <em>“{currentDrill.audioText}”</em>)
                 </p>
                 <div className="flex flex-wrap gap-2">
-                  <PrimaryButton size="sm" onClick={handleNextDrill}>
+                  <PrimaryButton
+                    size="sm"
+                    onClick={handleNextDrill}
+                    className="jvx-spotlight-ring"
+                  >
                     {drillIdx + 1 >= drills.length ? 'Ver resultado' : 'Próxima rodada'}{' '}
                     <ArrowRight className="h-3.5 w-3.5" />
                   </PrimaryButton>

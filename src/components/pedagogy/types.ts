@@ -29,6 +29,10 @@ export interface AudioPhraseCardProps {
   phrase: string;
   translation: string;
   isPlaying?: boolean;
+  isHighlighted?: boolean;
+  isHeard?: boolean;
+  stepNumber?: number;
+  actionLabel?: string;
   onPlay: (text: string) => void;
 }
 

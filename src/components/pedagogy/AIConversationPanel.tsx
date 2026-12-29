@@ -134,7 +134,7 @@ export function AIConversationPanel({
             <PrimaryButton
               size="sm"
               onClick={onAdvanceToExercise}
-              className="shrink-0 bg-emerald-600 border-emerald-600 text-white hover:bg-emerald-500"
+              className="shrink-0 bg-emerald-600 border-emerald-600 text-white hover:bg-emerald-500 jvx-spotlight-ring"
             >
               <span>Ir para Exercício Final</span>
               <ArrowRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />

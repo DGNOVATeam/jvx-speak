@@ -84,6 +84,67 @@
   background: rgba(212, 175, 55, 0.12);
 }
 
+@keyframes jvx-spotlight-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(212, 175, 55, 0.58), 0 10px 26px -8px rgba(212, 175, 55, 0.45);
+  }
+  70% {
+    box-shadow: 0 0 0 10px rgba(212, 175, 55, 0), 0 10px 26px -8px rgba(212, 175, 55, 0.25);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(212, 175, 55, 0), 0 10px 26px -8px rgba(212, 175, 55, 0.45);
+  }
+}
+
+@keyframes jvx-wave-bar {
+  0%,
+  100% {
+    transform: scaleY(0.42);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.jvx-spotlight-ring {
+  animation: jvx-spotlight-pulse 2.1s ease-out infinite;
+}
+
+.jvx-wave-bar {
+  transform-origin: center;
+  animation: jvx-wave-bar 1.05s ease-in-out infinite;
+}
+
+.jvx-wave-bar-1 {
+  animation-delay: 0ms;
+}
+
+.jvx-wave-bar-2 {
+  animation-delay: 160ms;
+}
+
+.jvx-wave-bar-3 {
+  animation-delay: 320ms;
+}
+
+.jvx-action-cue {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  border-radius: 0.75rem;
+  border: 1px solid rgba(212, 175, 55, 0.42);
+  background: rgba(212, 175, 55, 0.1);
+  padding: 0.55rem 0.875rem;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  font-weight: 600;
+  color: #0B1F3B;
+}
+
+.dark .jvx-action-cue {
+  color: #F8E7A6;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

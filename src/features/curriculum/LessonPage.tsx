@@ -18,6 +18,7 @@ import {
   Calendar,
   Lock,
   RotateCcw,
+  Target,
 } from 'lucide-react';
 import { openStudentSupportChat } from '@/components/support/StudentSupportWidget';
 import { supabase } from '@/lib/supabase';
@@ -94,6 +95,7 @@ export function LessonPage() {
   const [sending, setSending] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [playingText, setPlayingText] = useState<string | null>(null);
+  const [playedChunks, setPlayedChunks] = useState<string[]>([]);
 
   const [exerciseAnswer, setExerciseAnswer] = useState('');
   const [customPrompt, setCustomPrompt] = useState<{ question: string; hint?: string } | null>(null);
@@ -278,6 +280,7 @@ export function LessonPage() {
     setExerciseAnswer('');
     setCustomPrompt(null);
     setEvalResult(null);
+    setPlayedChunks([]);
   }, [lessonId, lesson?.id]);
 
   const targetLang =
@@ -338,6 +341,7 @@ export function LessonPage() {
   const toggleMic = () => toggleMicFor('chat');
 
   const handlePlay = async (text: string) => {
+    setPlayedChunks((prev) => (prev.includes(text) ? prev : [...prev, text]));
     setPlayingText(text);
     try {
       await speakText(text, speechLang);
@@ -549,6 +553,9 @@ export function LessonPage() {
   }
 
   const chunks = (lesson.vocabulary_chunks as Array<{ chunk: string; pt: string }>) ?? [];
+  const nextUnplayedChunkIdx = chunks.findIndex((c) => !playedChunks.includes(c.chunk));
+  const allChunksHeard = chunks.length > 0 && nextUnplayedChunkIdx === -1;
+  const heardChunksCount = chunks.filter((c) => playedChunks.includes(c.chunk)).length;
   const pedagogy = getLessonPedagogy(lesson.title, targetLang, nativeLang);
   const activeWordBank = wordBank.length > 0 ? wordBank : pedagogy.quickWords;
   const fixationChallenges = buildFixationChallenges(chunks, pedagogy.quickWords, {
@@ -736,13 +743,39 @@ export function LessonPage() {
                   </span>
                 </div>
               </div>
+              <div
+                className={`jvx-action-cue justify-between ${
+                  allChunksHeard
+                    ? '!border-[#22C9A4]/45 !bg-[#22C9A4]/12 !text-[#0F6E58] dark:!text-[#7CE8CE]'
+                    : ''
+                }`}
+              >
+                <span className="inline-flex items-center gap-2 min-w-0">
+                  {allChunksHeard ? (
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  ) : (
+                    <Target className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  )}
+                  <span>
+                    {allChunksHeard
+                      ? `Excelente! Você ouviu todas as ${chunks.length} frases. Agora toque em "Avançar para Fixação (XP)".`
+                      : `Passo 1: Toque e ouça a frase ${nextUnplayedChunkIdx + 1} de ${chunks.length} em destaque e repita em voz alta.`}
+                  </span>
+                </span>
+                <span className="shrink-0 rounded-full bg-white/60 dark:bg-[#0B1F3B]/70 px-2 py-0.5 text-[10px] font-bold">
+                  {heardChunksCount}/{chunks.length}
+                </span>
+              </div>
               <div className="space-y-2.5">
-                {chunks.map((c) => (
+                {chunks.map((c, chunkIdx) => (
                   <AudioPhraseCard
                     key={c.chunk}
                     phrase={c.chunk}
                     translation={c.pt}
+                    stepNumber={chunkIdx + 1}
                     isPlaying={playingText === c.chunk}
+                    isHeard={playedChunks.includes(c.chunk)}
+                    isHighlighted={!allChunksHeard && chunkIdx === nextUnplayedChunkIdx}
                     onPlay={handlePlay}
                   />
                 ))}
@@ -814,6 +847,11 @@ export function LessonPage() {
                 <PrimaryButton
                   fullWidth
                   size="lg"
+                  className={
+                    allChunksHeard
+                      ? 'jvx-spotlight-ring shadow-[0_10px_28px_-6px_rgba(212,175,55,0.55)]'
+                      : undefined
+                  }
                   onClick={() => {
                     void saveLessonProgress({ input_done: true });
                     setStep(2);
@@ -917,6 +955,28 @@ export function LessonPage() {
 
                   {/* Área de Resposta */}
                   <div className="space-y-2.5">
+                    <div
+                      className={`jvx-action-cue ${
+                        (evalResult && evalResult.evaluation.score_0_100 >= PASSING_SCORE) ||
+                        exerciseAnswer.trim().length > 0
+                          ? '!border-[#22C9A4]/45 !bg-[#22C9A4]/12 !text-[#0F6E58] dark:!text-[#7CE8CE]'
+                          : ''
+                      }`}
+                    >
+                      {evalResult && evalResult.evaluation.score_0_100 >= PASSING_SCORE ? (
+                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      ) : (
+                        <Target className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      )}
+                      <span>
+                        {evalResult && evalResult.evaluation.score_0_100 >= PASSING_SCORE
+                          ? `Parabéns! Você atingiu ${evalResult.evaluation.score_0_100}% e liberou a próxima lição!`
+                          : exerciseAnswer.trim().length === 0
+                            ? 'Passo 1 de 2: Fale no microfone (recomendado) ou escreva de 1 a 3 frases usando os chunks da lição.'
+                            : 'Passo 2 de 2: Toque em "Enviar para Avaliação" para validar sua nota (meta ≥ 70%).'}
+                      </span>
+                    </div>
+
                     <div className="relative">
                       <label htmlFor="final-exercise-answer" className="sr-only">
                         Resposta do desafio final
@@ -949,10 +1009,12 @@ export function LessonPage() {
                         type="button"
                         onClick={() => toggleMicFor('final')}
                         disabled={isTranscribing}
-                        className={`inline-flex items-center justify-center gap-2 rounded-xl border px-4 py-2.5 min-h-[44px] text-xs font-semibold transition cursor-pointer ${
+                        className={`inline-flex items-center justify-center gap-2 rounded-xl border px-4 py-2.5 min-h-[46px] text-xs font-bold transition cursor-pointer ${
                           isListening && micTarget === 'final'
                             ? 'bg-rose-600 border-rose-500 text-white animate-pulse'
-                            : 'border-slate-300 dark:border-[var(--jvx-border-subtle)] bg-white dark:bg-[var(--jvx-bg)]/80 text-[#9A7B16] dark:text-[var(--jvx-gold)] hover:border-[var(--jvx-gold)]'
+                            : exerciseAnswer.trim().length === 0 && !evalResult
+                              ? 'border-[#F8E7A6] bg-gradient-to-r from-[#D4AF37] to-[#E5C158] text-[#0B1F3B] shadow-md jvx-spotlight-ring hover:brightness-105'
+                              : 'border-slate-300 dark:border-[var(--jvx-border-subtle)] bg-white dark:bg-[var(--jvx-bg)]/80 text-[#9A7B16] dark:text-[var(--jvx-gold)] hover:border-[var(--jvx-gold)]'
                         }`}
                       >
                         {isListening && micTarget === 'final' ? (
@@ -992,7 +1054,11 @@ export function LessonPage() {
                     size="lg"
                     disabled={evalLoading || !exerciseAnswer.trim()}
                     onClick={handleEvaluateExercise}
-                    className="shadow-md"
+                    className={
+                      exerciseAnswer.trim().length > 0 && !evalLoading && !evalResult
+                        ? 'shadow-md jvx-spotlight-ring'
+                        : 'shadow-md'
+                    }
                   >
                     <Send className="h-4 w-4 shrink-0" aria-hidden="true" />
                     <span>
@@ -1057,7 +1123,7 @@ export function LessonPage() {
                             {nextLesson && (
                               <Link
                                 to={`/lessons/${nextLesson.id}`}
-                                className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 py-2.5 px-4 text-xs font-bold text-white transition"
+                                className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 py-2.5 px-4 text-xs font-bold text-white transition jvx-spotlight-ring"
                               >
                                 <span>Ir para Lição {nextLesson.sequenceNumber}: {nextLesson.title}</span>
                                 <ArrowRight className="h-4 w-4 shrink-0" aria-hidden="true" />
