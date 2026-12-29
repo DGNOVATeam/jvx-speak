@@ -248,52 +248,52 @@ export function DashboardPage() {
         </div>
       </div>
 
-      {/* 4 Mini-KPIs em 1 única linha */}
-      <div className="grid grid-cols-4 gap-2 sm:gap-3">
+      {/* 4 Mini-KPIs compactos em 1 única linha */}
+      <div className="grid grid-cols-4 gap-1.5 sm:gap-2.5">
         <Link
           to="/skills"
-          className="rounded-xl border border-slate-200 dark:border-[#1F4E79]/40 bg-white dark:bg-[#0B1F3B] p-2.5 sm:p-3 text-center hover:border-[#D4AF37] transition"
+          className="rounded-xl border border-slate-200 dark:border-[#1F4E79]/40 bg-white dark:bg-[#0B1F3B] px-2 py-1.5 sm:px-3 sm:py-2 text-center hover:border-[#D4AF37] transition"
         >
-          <span className="block text-[10px] sm:text-xs font-medium text-slate-500 dark:text-slate-300 truncate">
+          <span className="block text-[10px] font-medium text-slate-500 dark:text-slate-300 truncate">
             Nível
           </span>
-          <span className="block mt-0.5 text-lg sm:text-2xl font-extrabold text-[#D4AF37]">
+          <span className="block text-sm sm:text-lg font-extrabold leading-tight text-[#D4AF37]">
             {studentCefr}
           </span>
         </Link>
 
         <Link
           to="/courses"
-          className="rounded-xl border border-slate-200 dark:border-[#1F4E79]/40 bg-white dark:bg-[#0B1F3B] p-2.5 sm:p-3 text-center hover:border-emerald-500 transition"
+          className="rounded-xl border border-slate-200 dark:border-[#1F4E79]/40 bg-white dark:bg-[#0B1F3B] px-2 py-1.5 sm:px-3 sm:py-2 text-center hover:border-emerald-500 transition"
         >
-          <span className="block text-[10px] sm:text-xs font-medium text-slate-500 dark:text-slate-300 truncate">
+          <span className="block text-[10px] font-medium text-slate-500 dark:text-slate-300 truncate">
             Lições
           </span>
-          <span className="block mt-0.5 text-lg sm:text-2xl font-extrabold text-emerald-500">
+          <span className="block text-sm sm:text-lg font-extrabold leading-tight text-emerald-500">
             {trackState.completedCount}/{trackState.totalCount || 0}
           </span>
         </Link>
 
         <Link
           to="/vocabulary"
-          className="rounded-xl border border-slate-200 dark:border-[#1F4E79]/40 bg-white dark:bg-[#0B1F3B] p-2.5 sm:p-3 text-center hover:border-[#22C9A4] transition"
+          className="rounded-xl border border-slate-200 dark:border-[#1F4E79]/40 bg-white dark:bg-[#0B1F3B] px-2 py-1.5 sm:px-3 sm:py-2 text-center hover:border-[#22C9A4] transition"
         >
-          <span className="block text-[10px] sm:text-xs font-medium text-slate-500 dark:text-slate-300 truncate">
+          <span className="block text-[10px] font-medium text-slate-500 dark:text-slate-300 truncate">
             Palavras
           </span>
-          <span className="block mt-0.5 text-lg sm:text-2xl font-extrabold text-[#22C9A4]">
+          <span className="block text-sm sm:text-lg font-extrabold leading-tight text-[#22C9A4]">
             {vocabStats?.active ?? 0}
           </span>
         </Link>
 
         <Link
           to="/schedule"
-          className="rounded-xl border border-slate-200 dark:border-[#1F4E79]/40 bg-white dark:bg-[#0B1F3B] p-2.5 sm:p-3 text-center hover:border-amber-400 transition"
+          className="rounded-xl border border-slate-200 dark:border-[#1F4E79]/40 bg-white dark:bg-[#0B1F3B] px-2 py-1.5 sm:px-3 sm:py-2 text-center hover:border-amber-400 transition"
         >
-          <span className="block text-[10px] sm:text-xs font-medium text-slate-500 dark:text-slate-300 truncate">
+          <span className="block text-[10px] font-medium text-slate-500 dark:text-slate-300 truncate">
             Revisões
           </span>
-          <span className="block mt-0.5 text-lg sm:text-2xl font-extrabold text-[#0B1F3B] dark:text-white">
+          <span className="block text-sm sm:text-lg font-extrabold leading-tight text-[#0B1F3B] dark:text-white">
             {totalReviews}
           </span>
         </Link>
@@ -411,37 +411,37 @@ export function DashboardPage() {
         </div>
       </section>
 
-      {/* Seu Plano de Hoje (Checklist Vivo) + Atalho Ver meu Calendário */}
-      <section className="rounded-2xl border border-slate-200 dark:border-[#1F4E79]/40 bg-white dark:bg-[#0B1F3B] p-4 sm:p-5 space-y-3">
+      {/* O que você precisa estudar hoje (Card Destaque) + Atalho Ver meu Calendário */}
+      <section className="rounded-2xl border-2 border-[#D4AF37]/80 bg-gradient-to-br from-amber-50 via-white to-emerald-50/70 dark:from-[#16345C] dark:via-[#102B4F] dark:to-[#0D3847] p-4 sm:p-5 space-y-3 shadow-lg shadow-[#D4AF37]/15">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="space-y-0.5">
-            <div className="flex items-center gap-2">
-              <Sparkles className="h-4 w-4 text-[#D4AF37]" />
-              <h2 className="text-sm sm:text-base font-bold text-[#0B1F3B] dark:text-white">
-                Seu Plano de Hoje (~{dailyMinutesGoal} min)
-              </h2>
-            </div>
-            <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-300">
+            <span className="inline-flex items-center gap-1 rounded-full bg-[#D4AF37]/20 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#9A7B16] dark:text-[#F0CF65]">
+              <Sparkles className="h-3 w-3" /> Seu Plano Diário
+            </span>
+            <h2 className="text-sm sm:text-base font-extrabold text-[#0B1F3B] dark:text-white">
+              O que você precisa estudar hoje (~{dailyMinutesGoal} min)
+            </h2>
+            <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-200">
               {dailyStepsDone}/4 passos feitos hoje • {todayMinutes}/{dailyMinutesGoal} min estudados
             </p>
           </div>
           <Link
             to="/schedule"
-            className="inline-flex items-center gap-1.5 rounded-xl border border-[#D4AF37]/60 bg-[#D4AF37]/15 px-3 py-1.5 text-[11px] sm:text-xs font-bold text-[#9A7B16] dark:text-[#D4AF37] hover:bg-[#D4AF37] hover:text-[#0B1F3B] transition shrink-0"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#D4AF37] px-3 py-1.5 text-[11px] sm:text-xs font-bold text-[#0B1F3B] shadow hover:brightness-105 transition shrink-0"
           >
             <Calendar className="h-3.5 w-3.5" />
             Ver meu Calendário →
           </Link>
         </div>
 
-        <div className="h-1.5 w-full rounded-full bg-slate-200 dark:bg-[#06152B] overflow-hidden">
+        <div className="h-1.5 w-full rounded-full bg-slate-200/90 dark:bg-[#06152B] overflow-hidden">
           <div
             className="h-full rounded-full bg-gradient-to-r from-[#D4AF37] to-[#22C9A4] transition-all duration-500"
             style={{ width: `${Math.round((dailyStepsDone / 4) * 100)}%` }}
           />
         </div>
 
-        <div className="divide-y divide-slate-100 dark:divide-[#1F4E79]/30">
+        <div className="rounded-xl bg-white/80 dark:bg-[#071933]/70 border border-slate-200/70 dark:border-[#22C9A4]/20 px-3 divide-y divide-slate-100 dark:divide-[#1F4E79]/40">
           <div className="py-2.5 flex items-center justify-between gap-3">
             <div className="flex items-start gap-2.5 min-w-0">
               <span

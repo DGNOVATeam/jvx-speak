@@ -29,7 +29,7 @@ export function SupportMessageBubble({
         <div className="flex items-center gap-2 mb-1 px-1">
           <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
             {senderLabel ??
-              (message.sender_role === 'admin' ? 'Professor / Suporte JVX' : 'Você')}
+              (message.sender_role === 'admin' ? 'Professor IA · JVX' : 'Você')}
           </span>
           <span className="text-[10px] text-slate-500">{timeStr}</span>
         </div>

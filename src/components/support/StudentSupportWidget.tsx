@@ -42,6 +42,7 @@ export function StudentSupportWidget() {
   const [pendingFile, setPendingFile] = useState<File | null>(null);
   const [pendingPreview, setPendingPreview] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const [aiThinking, setAiThinking] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -203,14 +204,45 @@ export function StudentSupportWidget() {
     setPendingPreview(null);
   };
 
+  const requestAiReply = async (threadId: string) => {
+    setAiThinking(true);
+    setErrorMsg(null);
+    try {
+      const { data, error } = await supabase.functions.invoke('ai-support-helper', {
+        body: { threadId },
+      });
+      if (error || !data?.reply) {
+        let detailed = error?.message || 'O Professor IA não conseguiu responder agora.';
+        if (error && 'context' in error && error.context instanceof Response) {
+          try {
+            const json = await error.context.json();
+            if (json?.error) detailed = json.error;
+          } catch {
+            // ignore parse error
+          }
+        }
+        throw new Error(detailed);
+      }
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['student-support-threads', user.id] }),
+        queryClient.invalidateQueries({ queryKey: ['student-support-messages', threadId] }),
+      ]);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Erro ao consultar o Professor IA.');
+    } finally {
+      setAiThinking(false);
+    }
+  };
+
   const handleSend = async () => {
-    if ((!body.trim() && !pendingFile) || sending) return;
+    if ((!body.trim() && !pendingFile) || sending || aiThinking) return;
     setSending(true);
     setErrorMsg(null);
 
     try {
       let targetThreadId = activeThreadId;
       if (!targetThreadId) {
+        const autoSubject = body.trim().slice(0, 48);
         const created = await createSupportThread({
           studentId: user.id,
           courseId: lessonContext?.courseId ?? enrolledCourse?.courseId ?? null,
@@ -219,9 +251,10 @@ export function StudentSupportWidget() {
           lessonTitle: lessonContext?.lessonTitle ?? null,
           subject:
             subject.trim() ||
+            autoSubject ||
             (lessonContext?.lessonTitle
               ? `Dúvida: ${lessonContext.lessonTitle}`
-              : 'Dúvida com o Professor'),
+              : 'Dúvida com o Professor IA'),
         });
         targetThreadId = created.id;
         setActiveThreadId(created.id);
@@ -248,6 +281,9 @@ export function StudentSupportWidget() {
         queryClient.invalidateQueries({ queryKey: ['student-support-threads', user.id] }),
         queryClient.invalidateQueries({ queryKey: ['student-support-messages', targetThreadId] }),
       ]);
+
+      setSending(false);
+      await requestAiReply(targetThreadId);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Erro ao enviar dúvida.');
     } finally {
@@ -287,7 +323,7 @@ export function StudentSupportWidget() {
         aria-label="Abrir atendimento ao aluno"
       >
         <LifeBuoy className="h-4 w-4 text-[#D4AF37]" />
-        <span>Ajuda / Professor</span>
+        <span>Ajuda · Professor IA</span>
         {totalUnread > 0 && (
           <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-[#D4AF37] px-1.5 text-[10px] font-extrabold text-[#0B1F3B]">
             {totalUnread}
@@ -323,11 +359,9 @@ export function StudentSupportWidget() {
                   <LifeBuoy className="h-4 w-4" />
                 </div>
                 <div className="min-w-0">
-                  <p className="text-sm font-bold truncate">Atendimento JVX SPEAK</p>
+                  <p className="text-sm font-bold truncate">Professor IA • JVX SPEAK</p>
                   <p className="text-[11px] text-slate-300 truncate">
-                    {lessonContext
-                      ? `${lessonContext.courseTitle} • ${lessonContext.lessonTitle}`
-                      : enrolledCourse?.courseTitle ?? 'Suporte Pedagógico'}
+                    Tire qualquer dúvida na hora (texto ou print)
                   </p>
                 </div>
               </div>
@@ -437,6 +471,32 @@ export function StudentSupportWidget() {
                       viewerRole="student"
                     />
                   ))}
+
+                  {aiThinking && (
+                    <div className="flex items-start">
+                      <div className="rounded-2xl rounded-tl-sm border border-[#D4AF37]/40 bg-[#D4AF37]/10 px-3.5 py-2.5 text-xs font-semibold text-[#D4AF37] inline-flex items-center gap-2 animate-pulse">
+                        <Sparkles className="h-3.5 w-3.5" />
+                        Professor IA está respondendo...
+                      </div>
+                    </div>
+                  )}
+
+                  {activeThread &&
+                    messages.length > 0 &&
+                    messages[messages.length - 1].sender_role === 'student' &&
+                    !aiThinking && (
+                      <div className="flex justify-start">
+                        <button
+                          type="button"
+                          onClick={() => void requestAiReply(activeThread.id)}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-[#D4AF37] px-3.5 py-2 text-xs font-bold text-[#0B1F3B] shadow hover:brightness-105 transition cursor-pointer"
+                        >
+                          <Sparkles className="h-3.5 w-3.5" />
+                          Pedir resposta do Professor IA agora
+                        </button>
+                      </div>
+                    )}
+
                   <div ref={messagesEndRef} />
                 </div>
 
@@ -502,7 +562,7 @@ export function StudentSupportWidget() {
 
                     <button
                       type="button"
-                      disabled={sending || (!body.trim() && !pendingFile)}
+                      disabled={sending || aiThinking || (!body.trim() && !pendingFile)}
                       onClick={handleSend}
                       className="rounded-xl bg-[#D4AF37] p-2.5 text-[#0B1F3B] font-bold hover:brightness-105 disabled:opacity-40 transition shrink-0"
                       title="Enviar"
