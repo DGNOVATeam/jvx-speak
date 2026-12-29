@@ -50,11 +50,35 @@ function normalizeAudioUrl(raw: string): string {
     .replace(/\/proto\/http\//i, '/proto/https/');
 }
 
+const PROMO_TITLE_RE =
+  /\b(how this feed works|free features|get our free|ends in \d+ days|stuff of the month|free pdf|trailer|teaser|introducing our podcast|bonus episode|sign up for)\b/i;
+const VIDEO_EXT_RE = /\.(?:mp4|m4v|mov|webm)(?:$|\?)/i;
+
+function isPromotionalOrNonAudio(
+  title: string,
+  audioUrl: string,
+  durationSec: number
+): boolean {
+  if (VIDEO_EXT_RE.test(audioUrl)) return true;
+  if (PROMO_TITLE_RE.test(title)) return true;
+  if (durationSec > 0 && durationSec < 75) return true;
+  return false;
+}
+
+function cleanDescription(raw: string): string {
+  return raw
+    .replace(/https?:\/\/\S+/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 1500);
+}
+
 function parseRssEpisodes(xml: string, fallbackCover: string): ParsedEpisode[] {
   const itemMatches = xml.match(/<item[\s>][\s\S]*?<\/item>/gi) ?? [];
   const episodes: ParsedEpisode[] = [];
+  const fallbackEpisodes: ParsedEpisode[] = [];
 
-  for (const item of itemMatches.slice(0, 20)) {
+  for (const item of itemMatches.slice(0, 30)) {
     const encMatch =
       item.match(/<enclosure[^>]+url=["']([^"']+)["'][^>]*>/i) ||
       item.match(/<media:content[^>]+url=["']([^"']+\.(?:mp3|m4a|ogg|wav)[^"']*)["'][^>]*>/i);
@@ -63,33 +87,39 @@ function parseRssEpisodes(xml: string, fallbackCover: string): ParsedEpisode[] {
 
     const title = extractTag(item, 'title') || 'Episódio sem título';
     const rawGuid = extractTag(item, 'guid') || audioUrl;
-    const desc =
+    const desc = cleanDescription(
       extractTag(item, 'itunes:summary') ||
-      extractTag(item, 'description') ||
-      extractTag(item, 'content:encoded');
+        extractTag(item, 'description') ||
+        extractTag(item, 'content:encoded')
+    );
     const pubRaw = extractTag(item, 'pubDate');
     const parsedDate = pubRaw ? new Date(pubRaw) : null;
     const publishedAt =
       parsedDate && !Number.isNaN(parsedDate.getTime()) ? parsedDate.toISOString() : null;
-    const durationRaw = extractTag(item, 'itunes:duration');
+    const durationSec = parseDurationSeconds(extractTag(item, 'itunes:duration'));
     const imgMatch = item.match(/<itunes:image[^>]+href=["']([^"']+)["']/i);
     const transcriptMatch = item.match(/<podcast:transcript[^>]+url=["']([^"']+)["']/i);
 
-    episodes.push({
+    const parsed: ParsedEpisode = {
       guid: rawGuid.slice(0, 400),
       title: title.slice(0, 300),
-      description: desc.slice(0, 1500),
+      description: desc,
       audio_url: audioUrl,
-      duration_seconds: parseDurationSeconds(durationRaw),
+      duration_seconds: durationSec,
       published_at: publishedAt,
       image_url: imgMatch ? imgMatch[1].replace(/&amp;/g, '&').trim() : fallbackCover,
       transcript_url: transcriptMatch ? transcriptMatch[1].replace(/&amp;/g, '&').trim() : '',
-    });
+    };
+
+    fallbackEpisodes.push(parsed);
+    if (!isPromotionalOrNonAudio(title, audioUrl, durationSec)) {
+      episodes.push(parsed);
+    }
 
     if (episodes.length >= 15) break;
   }
 
-  return episodes;
+  return episodes.length > 0 ? episodes : fallbackEpisodes.slice(0, 15);
 }
 
 Deno.serve(async (req) => {

@@ -32,6 +32,11 @@ import {
   SecondaryButton,
   StatusBadge,
 } from '@/components/ui';
+import {
+  findActiveSegmentIndex,
+  sanitizeTranscriptSegments,
+  type TranscriptSegment,
+} from './podcastTranscriptUtils';
 
 interface PodcastRow {
   id: string;
@@ -61,6 +66,7 @@ interface EpisodeRow {
   image_url: string;
   transcript_url: string;
   transcript_text: string | null;
+  transcript_segments?: TranscriptSegment[] | null;
   study_guide: StudyGuide | null;
 }
 
@@ -133,10 +139,20 @@ export function PodcastsPage() {
   const [episodesError, setEpisodesError] = useState<string | null>(null);
 
   const [activeEpisode, setActiveEpisode] = useState<EpisodeRow | null>(null);
-  const [studyTab, setStudyTab] = useState<'warmup' | 'text' | 'quiz'>('warmup');
+  const [studyTab, setStudyTab] = useState<'captions' | 'warmup' | 'text' | 'quiz'>('captions');
   const [studyGuide, setStudyGuide] = useState<StudyGuide | null>(null);
   const [transcriptText, setTranscriptText] = useState<string | null>(null);
+  const [segments, setSegments] = useState<TranscriptSegment[]>([]);
+  const [loadingTranscript, setLoadingTranscript] = useState(false);
+  const [transcriptError, setTranscriptError] = useState<string | null>(null);
+  const [transcriptPartial, setTranscriptPartial] = useState(false);
+  const [captionMode, setCaptionMode] = useState<'bilingual' | 'en' | 'hidden'>('bilingual');
+  const [autoScrollCaptions, setAutoScrollCaptions] = useState(true);
   const [loadingGuide, setLoadingGuide] = useState(false);
+
+  const activeEpisodeIdRef = useRef<string | null>(null);
+  const captionsContainerRef = useRef<HTMLDivElement | null>(null);
+  const activeSegRef = useRef<HTMLDivElement | null>(null);
 
   // JVX Turbo Prefetch: aquece áudio das 5 expressões-chave assim que o guia carregar
   useEffect(() => {
@@ -268,11 +284,69 @@ export function PodcastsPage() {
     }
   };
 
+  const loadTranscript = async (episodeId: string, force = false) => {
+    setLoadingTranscript(true);
+    setTranscriptError(null);
+    try {
+      const { data, error } = await supabase.functions.invoke('podcast-transcript', {
+        body: { episodeId, force },
+      });
+      if (activeEpisodeIdRef.current !== episodeId) return;
+      if (error || !data) {
+        let msg = error?.message || 'Não foi possível gerar a legenda sincronizada.';
+        if (error && 'context' in error && error.context instanceof Response) {
+          try {
+            const json = await error.context.json();
+            if (json?.error) msg = json.error;
+          } catch {
+            // noop
+          }
+        }
+        throw new Error(msg);
+      }
+
+      const cleaned = sanitizeTranscriptSegments(data.segments);
+      if (cleaned.length === 0) {
+        throw new Error('A IA não encontrou falas claras para sincronizar neste episódio.');
+      }
+
+      setSegments(cleaned);
+      setTranscriptPartial(Boolean(data.partial));
+      if (typeof data.transcriptText === 'string' && data.transcriptText.trim()) {
+        setTranscriptText(data.transcriptText);
+      }
+      setEpisodes((prev) =>
+        prev.map((x) =>
+          x.id === episodeId
+            ? {
+                ...x,
+                transcript_segments: cleaned,
+                transcript_text: data.transcriptText ?? x.transcript_text,
+              }
+            : x
+        )
+      );
+    } catch (err) {
+      if (activeEpisodeIdRef.current !== episodeId) return;
+      setTranscriptError(err instanceof Error ? err.message : 'Erro ao gerar legenda.');
+    } finally {
+      if (activeEpisodeIdRef.current === episodeId) {
+        setLoadingTranscript(false);
+      }
+    }
+  };
+
   const openEpisode = (ep: EpisodeRow, shouldScroll = false) => {
+    activeEpisodeIdRef.current = ep.id;
     setActiveEpisode(ep);
-    setStudyTab('warmup');
+    setStudyTab('captions');
     setStudyGuide(ep.study_guide ?? null);
     setTranscriptText(ep.transcript_text ?? null);
+    const cachedSegs = sanitizeTranscriptSegments(ep.transcript_segments);
+    setSegments(cachedSegs);
+    setTranscriptError(null);
+    setTranscriptPartial(false);
+    setLoadingTranscript(false);
     setQuizAnswers({});
     setLookup(null);
     setLoopA(null);
@@ -291,12 +365,18 @@ export function PodcastsPage() {
       }, 60);
     }
 
+    // Legenda sincronizada estilo Spotify (instantânea se já em cache; gera 1x se não existir)
+    if (cachedSegs.length === 0) {
+      void loadTranscript(ep.id);
+    }
+
     // Carregar/gerar guia de estudo IA em background se ainda não existir
     if (!ep.study_guide) {
       setLoadingGuide(true);
       supabase.functions
         .invoke('podcast-study-guide', { body: { episodeId: ep.id } })
         .then(({ data }) => {
+          if (activeEpisodeIdRef.current !== ep.id) return;
           if (data?.studyGuide) {
             setStudyGuide(data.studyGuide);
             if (data.transcriptText) setTranscriptText(data.transcriptText);
@@ -309,7 +389,9 @@ export function PodcastsPage() {
             );
           }
         })
-        .finally(() => setLoadingGuide(false));
+        .finally(() => {
+          if (activeEpisodeIdRef.current === ep.id) setLoadingGuide(false);
+        });
     }
   };
 
@@ -488,13 +570,46 @@ export function PodcastsPage() {
   const interactiveText = transcriptText || activeEpisode?.description || '';
   const safeAudioUrl = activeEpisode ? normalizeAudioUrl(activeEpisode.audio_url) : '';
   const isCompleted = activeEpisode ? Boolean(progressMap.get(activeEpisode.id)?.completed) : false;
+  const activeSegIdx = useMemo(
+    () => findActiveSegmentIndex(segments, currentTime),
+    [segments, currentTime]
+  );
+
+  // Auto-scroll suave somente DENTRO do container de legenda (não move a página inteira)
+  useEffect(() => {
+    if (!autoScrollCaptions || !isPlaying || activeSegIdx < 0 || studyTab !== 'captions') return;
+    const container = captionsContainerRef.current;
+    const activeEl = activeSegRef.current;
+    if (!container || !activeEl) return;
+    const targetTop =
+      activeEl.offsetTop - container.offsetTop - container.clientHeight / 2 + activeEl.clientHeight / 2;
+    container.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
+  }, [activeSegIdx, autoScrollCaptions, isPlaying, studyTab]);
+
+  const jumpToSegment = (seg: TranscriptSegment, shouldPlay = true) => {
+    const el = audioRef.current;
+    if (!el) return;
+    el.currentTime = seg.start_sec;
+    setCurrentTime(seg.start_sec);
+    if (shouldPlay && el.paused) {
+      void el.play().then(() => setIsPlaying(true)).catch(() => undefined);
+    }
+  };
+
+  const loopSegment = (seg: TranscriptSegment) => {
+    setLoopA(seg.start_sec);
+    setLoopB(seg.end_sec);
+    jumpToSegment(seg, true);
+    setSavedNotice(`Loop Shadowing ativo (${formatTime(seg.start_sec)} – ${formatTime(seg.end_sec)})`);
+    window.setTimeout(() => setSavedNotice(null), 2500);
+  };
 
   return (
     <PageContainer className="space-y-6">
       <PageHeader
-        eyebrow="100% RSS Aberto · A1 → C2"
-        title="Podcast Studio — Listening Real"
-        subtitle="24 podcasts curados por nível CEFR com player nativo, velocidade ajustável, Loop A-B para Shadowing, tradução ao clique e debate com o Tutor IA."
+        eyebrow="100% Gratuito & RSS Aberto · A1 → C2"
+        title="Podcast Studio — Legenda Sincronizada"
+        subtitle={`${podcasts.length || 23} podcasts reais por nível CEFR com legenda bilíngue estilo Spotify, auto-scroll, loop por frase e tradução ao toque.`}
         icon={<Headphones className="h-6 w-6 text-[#D4AF37]" />}
       />
 
@@ -724,12 +839,15 @@ export function PodcastsPage() {
                 {episodes.map((ep) => {
                   const prog = progressMap.get(ep.id);
                   const active = activeEpisode?.id === ep.id;
+                  const hasSyncedCaptions =
+                    Array.isArray(ep.transcript_segments) && ep.transcript_segments.length > 0;
+                  const shortDesc = ep.study_guide?.summary_pt || ep.description;
                   return (
                     <button
                       key={ep.id}
                       type="button"
                       onClick={() => openEpisode(ep, true)}
-                      className={`w-full text-left rounded-xl border p-3 transition space-y-1 ${
+                      className={`w-full text-left rounded-xl border p-3 transition space-y-1.5 cursor-pointer ${
                         active
                           ? 'border-[#D4AF37] bg-[#D4AF37]/10'
                           : 'border-slate-200 dark:border-[#1F4E79]/40 bg-white dark:bg-[#0B1F3B] hover:border-[#1F4E79]'
@@ -739,7 +857,12 @@ export function PodcastsPage() {
                         <span>
                           {ep.published_at ? new Date(ep.published_at).toLocaleDateString('pt-BR') : 'Recente'}
                         </span>
-                        <span className="flex items-center gap-1">
+                        <span className="flex items-center gap-1.5">
+                          {hasSyncedCaptions && (
+                            <span className="rounded bg-[#22C9A4]/15 px-1.5 py-0.5 text-[9px] font-bold text-[#22C9A4]">
+                              Legenda ✓
+                            </span>
+                          )}
                           {prog?.completed && <CheckCircle2 className="h-3 w-3 text-[#22C9A4]" />}
                           {ep.duration_seconds > 0 ? formatTime(ep.duration_seconds) : `${selectedPodcast.avg_duration_min}m`}
                         </span>
@@ -747,6 +870,11 @@ export function PodcastsPage() {
                       <p className="text-xs font-bold text-[#0B1F3B] dark:text-white line-clamp-2">
                         {ep.title}
                       </p>
+                      {shortDesc && (
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-1">
+                          {shortDesc}
+                        </p>
+                      )}
                       {prog && prog.position_seconds > 10 && !prog.completed && (
                         <p className="text-[10px] text-[#D4AF37]">Continuar em {formatTime(prog.position_seconds)}</p>
                       )}
@@ -953,13 +1081,14 @@ export function PodcastsPage() {
                       </div>
                     </ContentCard>
 
-                    {/* Painel IA */}
-                    <ContentCard className="p-5 space-y-4">
-                      <div className="flex flex-wrap gap-2 border-b border-slate-200 dark:border-[#1F4E79]/40 pb-2">
+                    {/* Painel Legenda Sincronizada + IA */}
+                    <ContentCard className="p-4 sm:p-5 space-y-4">
+                      <div className="flex flex-wrap gap-1.5 sm:gap-2 border-b border-slate-200 dark:border-[#1F4E79]/40 pb-2.5">
                         {(
                           [
-                            ['warmup', 'Warm-up & Vocabulário'],
-                            ['text', 'Texto Interativo & Notas'],
+                            ['captions', 'Legenda Sincronizada'],
+                            ['warmup', 'Warm-up'],
+                            ['text', 'Anotações'],
                             ['quiz', 'Quiz & Debate IA'],
                           ] as const
                         ).map(([k, label]) => (
@@ -967,7 +1096,7 @@ export function PodcastsPage() {
                             key={k}
                             type="button"
                             onClick={() => setStudyTab(k)}
-                            className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
+                            className={`rounded-lg px-3 py-1.5 text-xs font-bold transition cursor-pointer ${
                               studyTab === k
                                 ? 'bg-[#D4AF37] text-[#0B1F3B]'
                                 : 'text-slate-500 dark:text-slate-300 hover:bg-[#1F4E79]/30'
@@ -977,6 +1106,216 @@ export function PodcastsPage() {
                           </button>
                         ))}
                       </div>
+
+                      {studyTab === 'captions' && (
+                        <div className="space-y-3">
+                          {/* Controles da Legenda estilo Spotify */}
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="inline-flex items-center rounded-xl border border-slate-200 dark:border-[#1F4E79]/60 bg-slate-100 dark:bg-[#06152B] p-0.5">
+                              {(
+                                [
+                                  ['bilingual', 'EN + PT'],
+                                  ['en', 'Só Inglês'],
+                                  ['hidden', 'Ocultar'],
+                                ] as const
+                              ).map(([mode, label]) => (
+                                <button
+                                  key={mode}
+                                  type="button"
+                                  onClick={() => setCaptionMode(mode)}
+                                  className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition cursor-pointer ${
+                                    captionMode === mode
+                                      ? 'bg-[#D4AF37] text-[#0B1F3B]'
+                                      : 'text-slate-500 dark:text-slate-300'
+                                  }`}
+                                >
+                                  {label}
+                                </button>
+                              ))}
+                            </div>
+
+                            <div className="flex items-center gap-2 text-[11px]">
+                              <button
+                                type="button"
+                                onClick={() => setAutoScrollCaptions((s) => !s)}
+                                className={`rounded-lg border px-2.5 py-1 font-semibold transition cursor-pointer ${
+                                  autoScrollCaptions
+                                    ? 'border-[#22C9A4]/60 bg-[#22C9A4]/15 text-[#22C9A4]'
+                                    : 'border-slate-300 dark:border-[#1F4E79]/60 text-slate-400'
+                                }`}
+                              >
+                                {autoScrollCaptions ? 'Auto-rolar: ON' : 'Auto-rolar: OFF'}
+                              </button>
+                              {!loadingTranscript && (
+                                <button
+                                  type="button"
+                                  onClick={() => void loadTranscript(activeEpisode.id, true)}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-[#1F4E79]/60 px-2.5 py-1 font-semibold text-slate-500 dark:text-slate-300 hover:border-[#D4AF37] cursor-pointer"
+                                  title="Gerar novamente a legenda"
+                                >
+                                  <RefreshCw className="h-3 w-3" /> Reprocessar
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          {loadingTranscript ? (
+                            <div className="rounded-2xl border border-[#D4AF37]/40 bg-[#D4AF37]/10 p-5 text-center space-y-2">
+                              <Loader2 className="h-6 w-6 animate-spin text-[#D4AF37] mx-auto" />
+                              <p className="text-sm font-bold text-[#0B1F3B] dark:text-white">
+                                Sincronizando legenda estilo Spotify...
+                              </p>
+                              <p className="text-xs text-slate-600 dark:text-slate-300">
+                                Você já pode tocar o episódio acima enquanto a IA gera o texto com tempo exato. Depois fica salvo permanentemente!
+                              </p>
+                            </div>
+                          ) : transcriptError ? (
+                            <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-4 text-center space-y-2.5">
+                              <p className="text-xs text-rose-400">{transcriptError}</p>
+                              <SecondaryButton
+                                size="sm"
+                                onClick={() => void loadTranscript(activeEpisode.id, true)}
+                              >
+                                <RefreshCw className="h-3.5 w-3.5" /> Tentar gerar legenda novamente
+                              </SecondaryButton>
+                            </div>
+                          ) : captionMode === 'hidden' ? (
+                            <div className="rounded-2xl border border-slate-200 dark:border-[#1F4E79]/50 bg-slate-50 dark:bg-[#06152B] p-6 text-center space-y-2">
+                              <Headphones className="h-6 w-6 text-[#D4AF37] mx-auto" />
+                              <p className="text-sm font-bold text-[#0B1F3B] dark:text-white">
+                                Modo Desafio (Ouvido Puro)
+                              </p>
+                              <p className="text-xs text-slate-500 dark:text-slate-400">
+                                Tente entender sem ler. Quando quiser conferir, toque em <strong>EN + PT</strong> ou <strong>Só Inglês</strong> acima.
+                              </p>
+                            </div>
+                          ) : (
+                            <>
+                              {transcriptPartial && (
+                                <p className="text-[11px] text-amber-500 font-medium">
+                                  Episódio longo: legenda sincronizada para os primeiros minutos do áudio.
+                                </p>
+                              )}
+                              <div
+                                ref={captionsContainerRef}
+                                className="space-y-2 max-h-[380px] sm:max-h-[430px] overflow-y-auto pr-1 scroll-smooth"
+                              >
+                                {segments.map((seg, segIdx) => {
+                                  const isActive = segIdx === activeSegIdx;
+                                  const isLooping = loopA === seg.start_sec && loopB === seg.end_sec;
+                                  return (
+                                    <div
+                                      key={`${seg.start_sec}-${segIdx}`}
+                                      ref={isActive ? activeSegRef : null}
+                                      onClick={() => jumpToSegment(seg, true)}
+                                      className={`rounded-xl border p-3 transition cursor-pointer space-y-1 ${
+                                        isActive
+                                          ? 'border-[#D4AF37] bg-[#D4AF37]/15 dark:bg-[#173963] shadow-sm'
+                                          : 'border-slate-200 dark:border-[#1F4E79]/40 bg-slate-50 dark:bg-[#06152B]/85 hover:border-[#D4AF37]/50'
+                                      }`}
+                                    >
+                                      <div className="flex items-center justify-between gap-2 text-[10px]">
+                                        <span className="flex items-center gap-2 font-mono font-bold text-[#9A7B16] dark:text-[#D4AF37]">
+                                          <span>{formatTime(seg.start_sec)}</span>
+                                          {seg.speaker && (
+                                            <span className="font-sans uppercase tracking-wider text-slate-400">
+                                              {seg.speaker}
+                                            </span>
+                                          )}
+                                        </span>
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            loopSegment(seg);
+                                          }}
+                                          className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-bold transition cursor-pointer ${
+                                            isLooping
+                                              ? 'bg-[#22C9A4] text-[#0B1F3B]'
+                                              : 'bg-white/60 dark:bg-[#0B1F3B] text-slate-500 dark:text-slate-300 hover:text-[#22C9A4]'
+                                          }`}
+                                          title="Repetir esta frase em loop (Shadowing)"
+                                        >
+                                          <Repeat className="h-3 w-3" /> Loop
+                                        </button>
+                                      </div>
+
+                                      <p
+                                        className={`leading-relaxed ${
+                                          isActive
+                                            ? 'text-sm sm:text-[15px] font-bold text-[#0B1F3B] dark:text-white'
+                                            : 'text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-200'
+                                        }`}
+                                      >
+                                        {seg.text_en.split(/\s+/).map((tok, ti) => (
+                                          <button
+                                            key={`${segIdx}-${ti}-${tok}`}
+                                            type="button"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              void handleWordClick(tok, seg.text_en);
+                                            }}
+                                            className="mr-1 inline hover:bg-[#D4AF37]/30 hover:text-[#D4AF37] rounded px-0.5 transition text-left"
+                                          >
+                                            {tok}
+                                          </button>
+                                        ))}
+                                      </p>
+
+                                      {captionMode === 'bilingual' && seg.text_pt && (
+                                        <p className="text-xs text-slate-500 dark:text-slate-300 leading-snug">
+                                          {seg.text_pt}
+                                        </p>
+                                      )}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </>
+                          )}
+
+                          {lookup && (
+                            <div className="rounded-xl border border-[#D4AF37]/50 bg-[#D4AF37]/10 p-3.5 flex items-start justify-between gap-3">
+                              <div className="space-y-1">
+                                <div className="flex items-center gap-2">
+                                  <span className="font-bold text-sm text-[#D4AF37]">{lookup.word}</span>
+                                  {lookup.ipa && <span className="text-[11px] font-mono text-slate-400">{lookup.ipa}</span>}
+                                  {lookupLoading && <Loader2 className="h-3.5 w-3.5 animate-spin text-[#D4AF37]" />}
+                                </div>
+                                <p className="text-sm font-semibold text-[#0B1F3B] dark:text-white">
+                                  {lookup.translation_pt}
+                                </p>
+                                {lookup.example_en && (
+                                  <p className="text-xs text-slate-400">{lookup.example_en}</p>
+                                )}
+                                <div className="flex items-center gap-2 pt-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => void speakEnglish(lookup.word)}
+                                    className="inline-flex items-center gap-1 text-xs font-bold text-[#D4AF37] cursor-pointer"
+                                  >
+                                    <Volume2 className="h-3.5 w-3.5" /> Ouvir
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleSaveWordToSrs(lookup.word)}
+                                    className="inline-flex items-center gap-1 text-xs font-bold text-[#22C9A4] cursor-pointer"
+                                  >
+                                    <BookmarkPlus className="h-3.5 w-3.5" /> + Salvar nas 2.000
+                                  </button>
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => setLookup(null)}
+                                className="text-slate-400 hover:text-white cursor-pointer"
+                              >
+                                <X className="h-4 w-4" />
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )}
 
                       {loadingGuide && (
                         <div className="flex items-center gap-2 text-xs text-[#D4AF37]">
