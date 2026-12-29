@@ -23,6 +23,7 @@ import { GoalsAndAchievementsPanel } from '@/components/gamification/GoalsAndAch
 import {
   PASSING_SCORE,
   computeLessonTrackState,
+  computeResumeStep,
   formatShortDatePt,
   getTodaySaoPauloIso,
   toSaoPauloDateIso,
@@ -207,6 +208,9 @@ export function DashboardPage() {
     isAdmin: profile?.role === 'admin',
   });
   const recommendedLesson = trackState.currentItem;
+  const recommendedResumeStep = recommendedLesson
+    ? computeResumeStep(recommendedLesson.progress)
+    : 1;
   const masteredCount = trackState.completedCount;
 
   const dueLessonReviews = trackState.items.filter((item) => {
@@ -327,7 +331,12 @@ export function DashboardPage() {
               </p>
             </div>
             <span className="inline-flex items-center gap-1 text-[11px] sm:text-xs font-bold text-[#B68D1F] dark:text-[#D4AF37] group-hover:translate-x-0.5 transition">
-              Continuar aula <ArrowRight className="h-3.5 w-3.5" />
+              {recommendedLesson &&
+              !recommendedLesson.isCompleted &&
+              recommendedResumeStep > 1
+                ? `Continuar na Etapa ${recommendedResumeStep}/4`
+                : 'Continuar aula'}{' '}
+              <ArrowRight className="h-3.5 w-3.5" />
             </span>
           </Link>
 

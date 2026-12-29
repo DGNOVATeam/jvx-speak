@@ -1,9 +1,13 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   PASSING_SCORE,
   addDaysToDateIso,
+  clearLessonDraft,
   computeLessonTrackState,
+  computeResumeStep,
   formatShortDatePt,
+  loadLessonDraft,
+  saveLessonDraft,
   sortCourseLessons,
   type LessonProgressRecord,
   type OrderedLessonInput,
@@ -82,5 +86,88 @@ describe('lessonProgression', () => {
     expect(addDaysToDateIso('2026-12-27', 1)).toBe('2026-12-28');
     expect(addDaysToDateIso('2026-12-27', 7)).toBe('2027-01-03');
     expect(formatShortDatePt('2027-01-03')).toBe('03/01');
+  });
+
+  it('computes the exact resume step from lesson_progress flags', () => {
+    expect(computeResumeStep(null)).toBe(1);
+    expect(computeResumeStep(makeProgress('l4'))).toBe(1);
+    expect(computeResumeStep(makeProgress('l4', { input_done: true }))).toBe(2);
+    expect(computeResumeStep(makeProgress('l4', { input_done: true, fixation_done: true }))).toBe(3);
+    expect(
+      computeResumeStep(
+        makeProgress('l4', { input_done: true, fixation_done: true, dialogue_done: true })
+      )
+    ).toBe(4);
+    expect(
+      computeResumeStep(
+        makeProgress('l4', {
+          status: 'completed',
+          best_score: 90,
+          input_done: true,
+          fixation_done: true,
+          dialogue_done: true,
+        })
+      )
+    ).toBe(1);
+  });
+});
+
+describe('lessonDraft localStorage persistence', () => {
+  const originalWindow = globalThis.window;
+
+  beforeEach(() => {
+    const store = new Map<string, string>();
+    vi.stubGlobal('window', {
+      localStorage: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          store.set(k, v);
+        },
+        removeItem: (k: string) => {
+          store.delete(k);
+        },
+      },
+    });
+  });
+
+  afterEach(() => {
+    if (originalWindow === undefined) {
+      vi.unstubAllGlobals();
+    } else {
+      vi.stubGlobal('window', originalWindow);
+    }
+  });
+
+  it('persists, restores, expires, and clears lesson drafts safely', () => {
+    const now = 1_798_500_000_000;
+    saveLessonDraft('u1', 'l4', {
+      step: 3,
+      playedChunks: ['On Mondays, I review the goals.'],
+      scenarioIdx: 1,
+      messages: [{ role: 'student', text: 'On Mondays I review goals' }],
+      lessonProgress: 40,
+      exerciseAnswer: 'draft answer',
+      savedAt: now,
+    });
+
+    const restored = loadLessonDraft('u1', 'l4', now + 60_000);
+    expect(restored?.step).toBe(3);
+    expect(restored?.playedChunks).toEqual(['On Mondays, I review the goals.']);
+    expect(restored?.exerciseAnswer).toBe('draft answer');
+
+    // Expiração > 7 dias
+    expect(loadLessonDraft('u1', 'l4', now + 8 * 24 * 60 * 60 * 1000)).toBeNull();
+
+    saveLessonDraft('u1', 'l4', {
+      step: 4,
+      playedChunks: [],
+      scenarioIdx: 0,
+      messages: [],
+      lessonProgress: 80,
+      exerciseAnswer: 'hello',
+      savedAt: now,
+    });
+    clearLessonDraft('u1', 'l4');
+    expect(loadLessonDraft('u1', 'l4', now)).toBeNull();
   });
 });

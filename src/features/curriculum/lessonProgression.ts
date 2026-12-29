@@ -1,4 +1,26 @@
 export const PASSING_SCORE = 70;
+export type LessonStep = 1 | 2 | 3 | 4;
+
+const LESSON_DRAFT_PREFIX = 'jvx-lesson-draft-v1:';
+const LESSON_DRAFT_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+export interface LessonDraftMessage {
+  role: 'student' | 'teacher';
+  text: string;
+  explanationPt?: string;
+  corrections?: Array<{ original: string; corrected: string; reason_pt: string }>;
+  suggestions?: string[];
+}
+
+export interface LessonDraftSnapshot {
+  step: LessonStep;
+  playedChunks: string[];
+  scenarioIdx: number;
+  messages: LessonDraftMessage[];
+  lessonProgress: number;
+  exerciseAnswer: string;
+  savedAt: number;
+}
 
 export interface OrderedLessonInput {
   id: string;
@@ -149,4 +171,74 @@ export function computeLessonTrackState<T extends OrderedLessonInput>(
     completedCount,
     totalCount,
   };
+}
+
+export function computeResumeStep(progress?: LessonProgressRecord | null): LessonStep {
+  if (!progress || isLessonCompleted(progress)) return 1;
+  if (progress.dialogue_done) return 4;
+  if (progress.fixation_done) return 3;
+  if (progress.input_done) return 2;
+  return 1;
+}
+
+export function buildLessonDraftKey(userId: string, lessonId: string): string {
+  return `${LESSON_DRAFT_PREFIX}${userId}:${lessonId}`;
+}
+
+export function loadLessonDraft(
+  userId?: string,
+  lessonId?: string,
+  nowMs = Date.now()
+): LessonDraftSnapshot | null {
+  if (typeof window === 'undefined' || !userId || !lessonId) return null;
+  try {
+    const raw = window.localStorage.getItem(buildLessonDraftKey(userId, lessonId));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<LessonDraftSnapshot>;
+    if (!parsed || typeof parsed.savedAt !== 'number') return null;
+    if (nowMs - parsed.savedAt > LESSON_DRAFT_MAX_AGE_MS) {
+      window.localStorage.removeItem(buildLessonDraftKey(userId, lessonId));
+      return null;
+    }
+    const step: LessonStep =
+      parsed.step === 1 || parsed.step === 2 || parsed.step === 3 || parsed.step === 4
+        ? parsed.step
+        : 1;
+    return {
+      step,
+      playedChunks: Array.isArray(parsed.playedChunks) ? parsed.playedChunks : [],
+      scenarioIdx: typeof parsed.scenarioIdx === 'number' && parsed.scenarioIdx >= 0 ? parsed.scenarioIdx : 0,
+      messages: Array.isArray(parsed.messages) ? parsed.messages : [],
+      lessonProgress: typeof parsed.lessonProgress === 'number' ? parsed.lessonProgress : 0,
+      exerciseAnswer: typeof parsed.exerciseAnswer === 'string' ? parsed.exerciseAnswer : '',
+      savedAt: parsed.savedAt,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveLessonDraft(
+  userId: string | undefined,
+  lessonId: string | undefined,
+  snapshot: LessonDraftSnapshot
+): void {
+  if (typeof window === 'undefined' || !userId || !lessonId) return;
+  try {
+    window.localStorage.setItem(
+      buildLessonDraftKey(userId, lessonId),
+      JSON.stringify(snapshot)
+    );
+  } catch {
+    // quota / modo privado
+  }
+}
+
+export function clearLessonDraft(userId?: string, lessonId?: string): void {
+  if (typeof window === 'undefined' || !userId || !lessonId) return;
+  try {
+    window.localStorage.removeItem(buildLessonDraftKey(userId, lessonId));
+  } catch {
+    // noop
+  }
 }

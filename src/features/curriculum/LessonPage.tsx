@@ -52,10 +52,15 @@ import { LessonReferenceModal } from '@/features/curriculum/LessonReferenceModal
 import {
   PASSING_SCORE,
   addDaysToDateIso,
+  clearLessonDraft,
   computeLessonTrackState,
+  computeResumeStep,
   formatShortDatePt,
   getTodaySaoPauloIso,
+  loadLessonDraft,
+  saveLessonDraft,
   type LessonProgressRecord,
+  type LessonStep,
 } from '@/features/curriculum/lessonProgression';
 
 interface ChatMessage {
@@ -112,6 +117,7 @@ export function LessonPage() {
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const chatInputRef = useRef<HTMLInputElement | null>(null);
+  const hydratedKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -131,7 +137,7 @@ export function LessonPage() {
     },
   });
 
-  const { data: allLessons } = useQuery({
+  const { data: allLessons, isLoading: isAllLessonsLoading } = useQuery({
     queryKey: ['all-lessons-nav'],
     queryFn: async () => {
       const { data } = await supabase
@@ -143,7 +149,11 @@ export function LessonPage() {
     },
   });
 
-  const { data: lessonProgressRows = [] } = useQuery({
+  const {
+    data: lessonProgressRows = [],
+    isLoading: isProgressLoading,
+    isFetched: isProgressFetched,
+  } = useQuery({
     queryKey: ['lesson-progress', user?.id],
     enabled: Boolean(user?.id),
     queryFn: async () => {
@@ -225,10 +235,41 @@ export function LessonPage() {
       updated_at: nowIso,
     };
 
-    await supabase
+    const { error: upsertErr } = await supabase
       .schema('core_learning')
       .from('lesson_progress')
       .upsert(payload, { onConflict: 'student_id,lesson_id' });
+
+    if (upsertErr) {
+      console.error('[LessonPage] saveLessonProgress error:', upsertErr);
+    }
+
+    const updatedRecord: LessonProgressRecord = {
+      lesson_id: payload.lesson_id,
+      status: payload.status,
+      input_done: payload.input_done,
+      fixation_done: payload.fixation_done,
+      dialogue_done: payload.dialogue_done,
+      best_score: payload.best_score,
+      attempts_count: payload.attempts_count,
+      completed_at: payload.completed_at,
+      last_practiced_at: payload.last_practiced_at,
+      review_marked_for: payload.review_marked_for,
+      review_note: payload.review_note,
+    };
+
+    queryClient.setQueryData<LessonProgressRecord[]>(
+      ['lesson-progress', user.id],
+      (prev = []) => {
+        const idx = prev.findIndex((r) => r.lesson_id === lessonId);
+        if (idx >= 0) {
+          const next = [...prev];
+          next[idx] = updatedRecord;
+          return next;
+        }
+        return [...prev, updatedRecord];
+      }
+    );
 
     queryClient.invalidateQueries({ queryKey: ['lesson-progress'] });
     queryClient.invalidateQueries({ queryKey: ['dashboard-today'] });
@@ -273,15 +314,53 @@ export function LessonPage() {
 
   useEffect(() => {
     if (!lesson) return;
-    initSession(0);
-    setScenarioIdx(0);
-    setStep(1);
+    if (user?.id && !isProgressFetched) return;
+    const key = `${user?.id ?? 'anon'}:${lesson.id}`;
+    if (hydratedKeyRef.current === key) return;
+    hydratedKeyRef.current = key;
+
+    const draft = loadLessonDraft(user?.id, lesson.id);
+    const serverStep = computeResumeStep(currentProgress);
+    const alreadyDone = Boolean(
+      currentProgress &&
+        (currentProgress.status === 'completed' ||
+          Number(currentProgress.best_score) >= PASSING_SCORE)
+    );
+    const initialStep: LessonStep = alreadyDone
+      ? draft?.step ?? 1
+      : (Math.max(draft?.step ?? 1, serverStep) as LessonStep);
+
+    setScenarioIdx(draft?.scenarioIdx ?? 0);
+    setStep(initialStep);
     setFixationRound(0);
-    setExerciseAnswer('');
+    setExerciseAnswer(draft?.exerciseAnswer ?? '');
     setCustomPrompt(null);
     setEvalResult(null);
-    setPlayedChunks([]);
-  }, [lessonId, lesson?.id]);
+    setPlayedChunks(draft?.playedChunks ?? []);
+
+    if (draft && draft.messages.length > 0) {
+      setMessages(draft.messages);
+      setLessonProgress(draft.lessonProgress);
+      setDialogueRecorded(Boolean(currentProgress?.dialogue_done));
+      setErrorMsg(null);
+    } else {
+      initSession(draft?.scenarioIdx ?? 0);
+    }
+  }, [lessonId, lesson?.id, user?.id, isProgressFetched]);
+
+  useEffect(() => {
+    if (!lesson || !user?.id) return;
+    if (hydratedKeyRef.current !== `${user.id}:${lesson.id}`) return;
+    saveLessonDraft(user.id, lesson.id, {
+      step,
+      playedChunks,
+      scenarioIdx,
+      messages,
+      lessonProgress,
+      exerciseAnswer,
+      savedAt: Date.now(),
+    });
+  }, [lesson, user?.id, step, playedChunks, scenarioIdx, messages, lessonProgress, exerciseAnswer]);
 
   const targetLang =
     ((lesson?.unit as { course?: { target_language?: string } } | null)?.course?.target_language as
@@ -530,6 +609,9 @@ export function LessonPage() {
           ? currentProgress?.completed_at ?? new Date().toISOString()
           : currentProgress?.completed_at ?? null,
       });
+      if (passed) {
+        clearLessonDraft(user?.id, lessonId);
+      }
       queryClient.invalidateQueries({ queryKey: ['mastery'] });
       queryClient.invalidateQueries({ queryKey: ['pedagogical-next'] });
       queryClient.invalidateQueries({ queryKey: ['reviews'] });
@@ -540,8 +622,8 @@ export function LessonPage() {
     }
   };
 
-  if (isLoading) {
-    return <div className="text-sm text-slate-500">Carregando aula...</div>;
+  if (isLoading || isAllLessonsLoading || (Boolean(user?.id) && isProgressLoading)) {
+    return <div className="text-sm text-slate-500">Carregando aula e seu progresso...</div>;
   }
 
   if (!lesson) {
