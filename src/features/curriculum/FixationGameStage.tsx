@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
-import { Award, CheckCircle2, Flame, RotateCcw, Trophy, Volume2, XCircle } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { ArrowRight, Award, CheckCircle2, Flame, RotateCcw, Trophy, Volume2, XCircle } from 'lucide-react';
 import type { FixationChallenge } from './lessonPedagogy';
 
 interface FixationGameStageProps {
@@ -7,6 +8,11 @@ interface FixationGameStageProps {
   playingText: string | null;
   onPlay: (text: string) => void;
   onComplete: () => void;
+  lessonSequenceNumber?: number;
+  nextLesson?: { id: string; title: string; sequenceNumber: number } | null;
+  isLessonCompleted?: boolean;
+  roundNumber?: number;
+  onReplayNewRound?: () => void;
 }
 
 export function FixationGameStage({
@@ -14,6 +20,11 @@ export function FixationGameStage({
   playingText,
   onPlay,
   onComplete,
+  lessonSequenceNumber,
+  nextLesson,
+  isLessonCompleted = false,
+  roundNumber = 1,
+  onReplayNewRound,
 }: FixationGameStageProps) {
   const [idx, setIdx] = useState(0);
   const [xp, setXp] = useState(0);
@@ -32,6 +43,7 @@ export function FixationGameStage({
   }, [current, selectedTokens]);
 
   const resetGame = () => {
+    onReplayNewRound?.();
     setIdx(0);
     setXp(0);
     setStreak(0);
@@ -104,7 +116,7 @@ export function FixationGameStage({
         </div>
         <div>
           <span className="text-xs font-semibold uppercase tracking-wider text-[#D4AF37]">
-            Fixação Concluída
+            Etapa 2 de 4 Concluída · Rodada {roundNumber}
           </span>
           <h3 className="text-2xl font-bold text-slate-900 dark:text-white mt-1">{medal.label}</h3>
           <p className="text-sm text-slate-500 dark:text-slate-300 mt-1">
@@ -113,22 +125,53 @@ export function FixationGameStage({
           </p>
         </div>
 
+        <div className="w-full max-w-sm rounded-xl border border-slate-200 dark:border-[#1F4E79]/50 bg-slate-50 dark:bg-[#06152B] p-3 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+          {isLessonCompleted ? (
+            <span>
+              ✅ Você já concluiu esta lição! Pode ir direto para a próxima aula ou continuar praticando.
+            </span>
+          ) : (
+            <span>
+              Faltam <strong>2 etapas</strong> para concluir a{' '}
+              <strong>Lição {lessonSequenceNumber ?? 1}</strong>
+              {nextLesson ? (
+                <>
+                  {' '}
+                  e liberar a <strong>Lição {nextLesson.sequenceNumber}</strong>
+                </>
+              ) : null}
+              : <strong>3. Teacher IA</strong> → <strong>4. Exercício Final (≥ 70%)</strong>.
+            </span>
+          )}
+        </div>
+
         <div className="flex flex-wrap justify-center gap-3 w-full max-w-sm">
           <button
             type="button"
             onClick={resetGame}
-            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 dark:border-[#1F4E79] px-4 py-2.5 text-xs font-semibold text-slate-600 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1F4E79]/40"
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 dark:border-[#1F4E79] px-4 py-2.5 text-xs font-semibold text-slate-600 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1F4E79]/40 cursor-pointer"
           >
             <RotateCcw className="h-3.5 w-3.5" />
-            Jogar de Novo
+            Novo Desafio (frases novas)
           </button>
           <button
             type="button"
             onClick={onComplete}
-            className="flex-1 jvx-btn-primary px-5 py-2.5 text-sm"
+            className="flex-1 jvx-btn-primary px-5 py-2.5 text-sm cursor-pointer"
           >
-            Ir para Teacher IA →
+            Etapa 3: Teacher IA →
           </button>
+          {isLessonCompleted && nextLesson && (
+            <Link
+              to={`/lessons/${nextLesson.id}`}
+              className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-4 py-2.5 text-xs font-bold text-white transition"
+            >
+              <span>
+                Ir para Lição {nextLesson.sequenceNumber}: {nextLesson.title}
+              </span>
+              <ArrowRight className="h-4 w-4 shrink-0" />
+            </Link>
+          )}
         </div>
       </div>
     );

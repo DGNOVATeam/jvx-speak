@@ -60,6 +60,7 @@ export function AIConversationPanel({
   onAdvanceToExercise,
 }: AIConversationPanelProps) {
   const lastTeacherMessage = [...messages].reverse().find((m) => m.role === 'teacher');
+  const studentTurns = messages.filter((m) => m.role === 'student').length;
 
   const interactionState: VoiceInteractionState = errorMsg
     ? 'error'
@@ -117,7 +118,7 @@ export function AIConversationPanel({
         </div>
 
         {/* Banner de conclusão da Etapa 3 */}
-        {lessonProgress >= 80 && (
+        {lessonProgress >= 80 ? (
           <div className="mt-auto rounded-2xl border border-emerald-500/40 bg-emerald-500/10 p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
             <div className="flex items-start gap-2.5 text-xs">
               <CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0 mt-0.5" aria-hidden="true" />
@@ -139,7 +140,20 @@ export function AIConversationPanel({
               <ArrowRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             </PrimaryButton>
           </div>
-        )}
+        ) : studentTurns >= 1 ? (
+          <div className="mt-auto rounded-xl border border-slate-200 dark:border-[var(--jvx-border-subtle)] bg-slate-50/90 dark:bg-[var(--jvx-bg)]/80 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="text-slate-600 dark:text-[var(--jvx-text-secondary)]">
+              Etapa 3 de 4 • Quando quiser concluir a lição e liberar a próxima, avance para o Exercício Final (≥ 70%).
+            </span>
+            <button
+              type="button"
+              onClick={onAdvanceToExercise}
+              className="inline-flex items-center gap-1 rounded-lg border border-[#D4AF37]/60 bg-[#D4AF37]/15 px-3 py-1.5 text-[11px] font-bold text-[#9A7B16] dark:text-[#D4AF37] hover:bg-[#D4AF37] hover:text-[#0B1F3B] transition cursor-pointer shrink-0"
+            >
+              <span>Ir para Exercício Final →</span>
+            </button>
+          </div>
+        ) : null}
 
         <VoiceInteractionIndicator
           state={interactionState === 'error' ? 'error' : interactionState === 'listening' || interactionState === 'transcribing' ? interactionState : 'idle'}

@@ -79,6 +79,7 @@ export function LessonPage() {
   const queryClient = useQueryClient();
 
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
+  const [fixationRound, setFixationRound] = useState(0);
   const [refModal, setRefModal] = useState<'glossary' | 'grammar' | null>(null);
   const [showReviewPicker, setShowReviewPicker] = useState(false);
   const [reviewNotice, setReviewNotice] = useState<string | null>(null);
@@ -273,6 +274,7 @@ export function LessonPage() {
     initSession(0);
     setScenarioIdx(0);
     setStep(1);
+    setFixationRound(0);
     setExerciseAnswer('');
     setCustomPrompt(null);
     setEvalResult(null);
@@ -549,7 +551,11 @@ export function LessonPage() {
   const chunks = (lesson.vocabulary_chunks as Array<{ chunk: string; pt: string }>) ?? [];
   const pedagogy = getLessonPedagogy(lesson.title, targetLang, nativeLang);
   const activeWordBank = wordBank.length > 0 ? wordBank : pedagogy.quickWords;
-  const fixationChallenges = buildFixationChallenges(chunks, pedagogy.quickWords);
+  const fixationChallenges = buildFixationChallenges(chunks, pedagogy.quickWords, {
+    glossary: pedagogy.glossary,
+    grammarRules: pedagogy.grammarRules,
+    roundSeed: fixationRound,
+  });
   const media = resolveLessonMedia(lesson.title);
   const cefrLevel = (lesson.unit as { cefr_level?: string })?.cefr_level ?? 'A1';
   const unitTitle = (lesson.unit as { title?: string })?.title;
@@ -1172,6 +1178,19 @@ export function LessonPage() {
                 challenges={fixationChallenges}
                 playingText={playingText}
                 onPlay={handlePlay}
+                lessonSequenceNumber={currentTrackItem?.sequenceNumber}
+                nextLesson={
+                  nextLesson
+                    ? {
+                        id: nextLesson.id,
+                        title: nextLesson.title,
+                        sequenceNumber: nextLesson.sequenceNumber,
+                      }
+                    : null
+                }
+                isLessonCompleted={Boolean(currentTrackItem?.isCompleted)}
+                roundNumber={fixationRound + 1}
+                onReplayNewRound={() => setFixationRound((r) => r + 1)}
                 onComplete={() => {
                   void saveLessonProgress({ input_done: true, fixation_done: true });
                   setStep(3);
