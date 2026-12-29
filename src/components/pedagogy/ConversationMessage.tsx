@@ -1,6 +1,7 @@
 import { AudioLines, Sparkles, User, Volume2 } from 'lucide-react';
 import { cn } from '@/lib/cn';
 import { AITutorAvatar } from './AITutorAvatar';
+import { isMeaningfulCorrection } from './correctionUtils';
 
 export interface ConversationCorrection {
   original: string;
@@ -39,6 +40,7 @@ export function ConversationMessage({
 }: ConversationMessageProps) {
   const isStudent = message.role === 'student';
   const isPlaying = playingText === message.text;
+  const visibleCorrections = (message.corrections ?? []).filter(isMeaningfulCorrection);
 
   return (
     <div className={cn('flex flex-col gap-2', isStudent ? 'items-end' : 'items-start')}>
@@ -104,16 +106,23 @@ export function ConversationMessage({
             </p>
           )}
 
-          {message.corrections && message.corrections.length > 0 && (
+          {visibleCorrections.length > 0 && (
             <div className="mt-2.5 space-y-1.5">
-              {message.corrections.map((corr, cIdx) => (
+              {visibleCorrections.map((corr, cIdx) => (
                 <div
                   key={cIdx}
-                  className="rounded-xl bg-amber-500/10 border border-amber-500/30 p-2.5 text-xs space-y-0.5"
+                  className="rounded-xl bg-amber-500/10 border border-amber-500/35 p-2.5 text-xs space-y-0.5"
                 >
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-amber-600 dark:text-[#D4AF37]">
+                    Dica de ajuste
+                  </p>
                   <div className="flex flex-wrap items-center gap-x-1.5">
-                    <span className="line-through text-rose-500">{corr.original}</span>
-                    <span className="font-semibold text-emerald-500">→ {corr.corrected}</span>
+                    <span className="line-through text-slate-500 dark:text-slate-400">
+                      {corr.original}
+                    </span>
+                    <span className="font-semibold text-emerald-600 dark:text-emerald-400">
+                      → {corr.corrected}
+                    </span>
                   </div>
                   <p className="text-slate-600 dark:text-[var(--jvx-text-secondary)]">
                     {corr.reason_pt}

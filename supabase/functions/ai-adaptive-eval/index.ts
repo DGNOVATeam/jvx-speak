@@ -62,6 +62,7 @@ Lesson target chunks: ${JSON.stringify(lesson.vocabulary_chunks)}.
 
 Rules:
 - Score fairly from 0 to 100 based on CEFR ${cefrLevel} expectations (clarity, correct chunk usage, basic grammar).
+- The student frequently responds using mobile voice dictation (which omits capitalization and commas/periods). Do NOT deduct points or add error tags for capitalization or missing commas/final punctuation. Evaluate clarity, target chunk usage, real grammar, and vocabulary.
 - Write clear, encouraging feedback in Portuguese (PT-BR).
 - Tag specific error categories if any (e.g. "verb_to_be", "preposition", "word_order", "vocabulary").
 - If score_0_100 < 75, include an "adapted_exercise" to reinforce the weak point.

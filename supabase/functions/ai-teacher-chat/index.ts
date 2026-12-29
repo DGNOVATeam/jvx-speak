@@ -2,6 +2,14 @@ import { corsHeaders, requireAuthenticatedUser } from '../_shared/auth.ts';
 import { GeminiProvider, runInBackground, wrapStudentInput } from '../_shared/ai/provider.ts';
 import { TeacherAgentOutputSchema } from '../_shared/ai/contracts.ts';
 
+function normalizeForMeaning(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s']/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
@@ -82,7 +90,8 @@ Rules:
 - Keep target language vocabulary and complexity adapted strictly to ${cefrLevel} and the student's focus (${focusArea}).
 - Vary your questions and context according to the scenario "${scenarioVariant}" so repeating a lesson feels fresh.
 - Guide the student to build their OWN sentences using the target chunks + new vocabulary, instead of just repeating fixed phrases.
-- Provide gentle, accurate inline corrections in Portuguese (PT-BR) when the student makes grammar or lexical mistakes.
+- The student frequently responds using mobile voice dictation (which omits capitalization and commas/periods). NEVER include items in "inline_corrections" solely for capitalization or punctuation differences (commas, periods, exclamation marks, question marks). Only report REAL errors in grammar, vocabulary, preposition, verb conjugation, or word order. If the sentence is grammatically and lexically correct (even lowercase or without commas), return "inline_corrections": [] and praise the student!
+- Provide gentle, accurate inline corrections in Portuguese (PT-BR) only when there is a real grammar or lexical mistake.
 - Provide up to 3 short suggested next replies in the target language (${targetLang}) if the student needs help.
 - Provide 4 to 6 helpful "word_bank" items (words or short expressions in ${targetLang} + PT-BR meaning) relevant to ${focusArea}.
 - Estimate "lesson_progress_pct" from 0 to 100 based on how many turns/chunks the student has practiced (~20-25% per good turn; reach >= 80% after 4 good turns).
@@ -120,6 +129,11 @@ Rules:
         disableThinking: true,
       });
       resultData = result.data;
+      resultData.inline_corrections = (resultData.inline_corrections ?? []).filter(
+        (c) =>
+          normalizeForMeaning(c.original) !== normalizeForMeaning(c.corrected) &&
+          c.corrected.trim().length > 0
+      );
       usageMetrics = result.usage;
     } catch (aiErr) {
       status = (aiErr as Error).name === 'AbortError' ? 'timeout' : 'error';
