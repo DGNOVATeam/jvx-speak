@@ -3,6 +3,7 @@ import {
   findActiveSegmentIndex,
   sanitizeTranscriptSegments,
 } from './podcastTranscriptUtils';
+import { JVX_DIALOGUE_SERIES } from './jvxDialoguesData';
 
 describe('podcastTranscriptUtils', () => {
   it('sanitizes, fixes missing end times, drops invalid entries, and sorts chronologically', () => {
@@ -45,5 +46,29 @@ describe('podcastTranscriptUtils', () => {
     expect(findActiveSegmentIndex(segs, 11.4)).toBe(1);
     expect(findActiveSegmentIndex(segs, 25)).toBe(2);
     expect(findActiveSegmentIndex([], 5)).toBe(-1);
+  });
+});
+
+describe('JVX_DIALOGUE_SERIES', () => {
+  it('contains valid ad-free American English dialogue episodes for A1, A2, and B1', () => {
+    expect(JVX_DIALOGUE_SERIES.map((s) => s.cefr_level)).toEqual(['A1', 'A2', 'B1']);
+    const totalEpisodes = JVX_DIALOGUE_SERIES.reduce((acc, s) => acc + s.episodes.length, 0);
+    expect(totalEpisodes).toBe(18);
+
+    const seenIds = new Set<string>();
+    for (const series of JVX_DIALOGUE_SERIES) {
+      expect(series.accent).toBe('American');
+      for (const ep of series.episodes) {
+        expect(seenIds.has(ep.id)).toBe(false);
+        seenIds.add(ep.id);
+        expect(ep.lines.length).toBeGreaterThanOrEqual(5);
+        for (const line of ep.lines) {
+          expect(line.text_en.trim().length).toBeGreaterThan(0);
+          expect(line.text_pt.trim().length).toBeGreaterThan(0);
+        }
+        expect(ep.warmup_vocab.length).toBeGreaterThanOrEqual(2);
+        expect(ep.quiz.length).toBeGreaterThanOrEqual(1);
+      }
+    }
   });
 });

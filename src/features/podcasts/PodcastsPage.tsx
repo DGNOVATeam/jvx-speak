@@ -37,6 +37,8 @@ import {
   sanitizeTranscriptSegments,
   type TranscriptSegment,
 } from './podcastTranscriptUtils';
+import { JVX_DIALOGUE_SERIES, type JvxDialogueSeries } from './jvxDialoguesData';
+import { JvxDialoguePlayer } from './JvxDialoguePlayer';
 
 interface PodcastRow {
   id: string;
@@ -134,6 +136,7 @@ export function PodcastsPage() {
   const [search, setSearch] = useState('');
 
   const [selectedPodcast, setSelectedPodcast] = useState<PodcastRow | null>(null);
+  const [selectedJvxSeries, setSelectedJvxSeries] = useState<JvxDialogueSeries | null>(null);
   const [episodes, setEpisodes] = useState<EpisodeRow[]>([]);
   const [loadingEpisodes, setLoadingEpisodes] = useState(false);
   const [episodesError, setEpisodesError] = useState<string | null>(null);
@@ -613,9 +616,80 @@ export function PodcastsPage() {
         icon={<Headphones className="h-6 w-6 text-[#D4AF37]" />}
       />
 
-      {!selectedPodcast ? (
+      {selectedJvxSeries ? (
+        <JvxDialoguePlayer
+          series={selectedJvxSeries}
+          onBack={() => setSelectedJvxSeries(null)}
+        />
+      ) : !selectedPodcast ? (
         <div className="space-y-6">
-          {/* Recomendados para o nível CEFR do aluno */}
+          {/* JVX Originals — Diálogos Reais em Inglês Americano (Zero Propaganda + Legenda Instantânea) */}
+          <ContentCard variant="highlight" className="p-4 sm:p-5 space-y-4 border-2 border-[#22C9A4]/50">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="space-y-1">
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#22C9A4]/20 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#22C9A4]">
+                  🇺🇸 Inglês Americano • 0% Propagandas • Legenda Instantânea
+                </span>
+                <h2 className="jvx-heading text-lg sm:text-xl font-bold text-[#0B1F3B] dark:text-white">
+                  Diálogos Reais JVX (A1 → B1)
+                </h2>
+                <p className="text-xs text-slate-600 dark:text-slate-300">
+                  Conversas curtas prontas para o seu nível, com legenda bilíngue estilo Spotify <strong>dentro do app</strong> (abaixo do player), loop por frase e tradução ao toque.
+                </p>
+              </div>
+              <StatusBadge tone="success" label="18 episódios" />
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {JVX_DIALOGUE_SERIES.map((series) => {
+                const isStudentLevel = series.cefr_level === studentLevel;
+                return (
+                  <button
+                    key={series.id}
+                    type="button"
+                    onClick={() => setSelectedJvxSeries(series)}
+                    className={`text-left rounded-2xl border p-4 transition flex flex-col justify-between gap-3 cursor-pointer ${
+                      isStudentLevel
+                        ? 'border-2 border-[#D4AF37] bg-[#D4AF37]/10 dark:bg-[#133256] shadow-md'
+                        : 'border-[#22C9A4]/40 bg-white dark:bg-[#06152B] hover:border-[#D4AF37]'
+                    }`}
+                  >
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="rounded bg-[#D4AF37] px-2 py-0.5 text-[10px] font-extrabold text-[#0B1F3B]">
+                            {series.cefr_level}
+                          </span>
+                          <span className="text-[10px] font-bold text-[#22C9A4]">
+                            {series.episodes.length} diálogos
+                          </span>
+                        </span>
+                        {isStudentLevel && (
+                          <span className="rounded-full bg-[#D4AF37] px-2 py-0.5 text-[9px] font-extrabold uppercase text-[#0B1F3B]">
+                            Seu nível
+                          </span>
+                        )}
+                      </div>
+                      <h3 className="font-bold text-sm text-[#0B1F3B] dark:text-white leading-snug">
+                        {series.title}
+                      </h3>
+                      <p className="text-[11px] font-semibold text-[#9A7B16] dark:text-[#D4AF37]">
+                        {series.subtitle_pt}
+                      </p>
+                      <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                        {series.description_pt}
+                      </p>
+                    </div>
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#22C9A4]">
+                      <Play className="h-3.5 w-3.5 fill-current" /> Ouvir com legenda agora →
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </ContentCard>
+
+          {/* Recomendados RSS para o nível CEFR do aluno */}
           {recommendedForLevel.length > 0 && (
             <ContentCard variant="highlight" className="p-5 space-y-4">
               <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -735,6 +809,13 @@ export function PodcastsPage() {
                             {pod.cefr_level}
                           </span>
                           <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-100 dark:bg-[#06152B] text-slate-500 dark:text-slate-300">
+                            {pod.accent.toLowerCase().includes('amer')
+                              ? '🇺🇸 '
+                              : pod.accent.toLowerCase().includes('brit')
+                                ? '🇬🇧 '
+                                : pod.accent.toLowerCase().includes('canad')
+                                  ? '🇨🇦 '
+                                  : '🌐 '}
                             {pod.accent}
                           </span>
                           <span className="text-[10px] text-slate-400">~{pod.avg_duration_min} min</span>
@@ -897,6 +978,9 @@ export function PodcastsPage() {
                           <h3 className="jvx-heading text-lg font-bold text-[#0B1F3B] dark:text-white">
                             {activeEpisode.title}
                           </h3>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                            Áudio direto do feed RSS oficial ({selectedPodcast.accent}). A legenda sincronizada aparece logo abaixo, dentro do app.
+                          </p>
                         </div>
                         <button
                           type="button"

@@ -1,7 +1,7 @@
 import { corsHeaders, requireAuthenticatedUser } from '../_shared/auth.ts';
 import { runInBackground } from '../_shared/ai/provider.ts';
 
-const MAX_AUDIO_BYTES = 14 * 1024 * 1024; // 14 MB (cobre ~3-18 min em MP3 com segurança)
+const MAX_AUDIO_BYTES = 4.5 * 1024 * 1024; // 4,5 MB (~4-6 min MP3 — rápido e confiável)
 
 const GEMINI_COST_PER_1M: Record<string, { in: number; out: number }> = {
   'gemini-3.5-flash-lite': { in: 0.075, out: 0.30 },
@@ -255,28 +255,27 @@ Rules:
 
     const candidates = Array.from(
       new Set([
+        'gemini-flash-lite-latest',
         Deno.env.get('GEMINI_FAST_MODEL') ?? 'gemini-3.5-flash-lite',
         'gemini-3.5-flash-lite',
-        'gemini-flash-lite-latest',
         'gemini-flash-latest',
       ])
     ).filter(Boolean);
-
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 55000);
 
     let segments: TranscriptSegment[] = [];
     let modelUsed = '';
     let inputTokens = 0;
     let outputTokens = 0;
-    let lastError = 'Gemini não retornou legenda sincronizada.';
+    let lastError = 'A IA não conseguiu gerar a legenda deste episódio agora.';
 
-    try {
-      for (const candidateModel of candidates) {
+    for (const candidateModel of candidates) {
+      const attemptCtrl = new AbortController();
+      const attemptTimer = setTimeout(() => attemptCtrl.abort(), 28000);
+      try {
         const callGemini = async (withMinimalThinking: boolean) => {
           const generationConfig: Record<string, unknown> = {
             temperature: 0.2,
-            maxOutputTokens: 8192,
+            maxOutputTokens: 4096,
             responseMimeType: 'application/json',
           };
           if (withMinimalThinking) {
@@ -290,7 +289,7 @@ Rules:
                 'Content-Type': 'application/json',
                 'x-goog-api-key': geminiKey,
               },
-              signal: controller.signal,
+              signal: attemptCtrl.signal,
               body: JSON.stringify({
                 systemInstruction: { parts: [{ text: systemPrompt }] },
                 contents: [
@@ -355,9 +354,19 @@ Rules:
           console.warn('[podcast-transcript] invalid JSON:', lastError);
           continue;
         }
+      } catch (attemptErr) {
+        const msg =
+          attemptErr instanceof Error && attemptErr.name === 'AbortError'
+            ? `Tempo esgotado em ${candidateModel}.`
+            : attemptErr instanceof Error
+              ? attemptErr.message
+              : String(attemptErr);
+        lastError = msg;
+        console.warn('[podcast-transcript] attempt error:', candidateModel, msg);
+        continue;
+      } finally {
+        clearTimeout(attemptTimer);
       }
-    } finally {
-      clearTimeout(timer);
     }
 
     if (segments.length === 0) {
@@ -423,8 +432,14 @@ Rules:
     );
   } catch (err) {
     console.error('[podcast-transcript]', err);
+    const message =
+      err instanceof Error && (err.name === 'AbortError' || /abort/i.test(err.message))
+        ? 'O servidor do podcast demorou demais para responder. Tente novamente ou ouça os Diálogos Reais JVX (sem anúncios e com legenda instantânea).'
+        : err instanceof Error
+          ? err.message
+          : 'Erro ao gerar legenda.';
     return new Response(
-      JSON.stringify({ error: err instanceof Error ? err.message : 'Erro ao gerar legenda.' }),
+      JSON.stringify({ error: message }),
       { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   }

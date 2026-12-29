@@ -331,6 +331,105 @@ export async function speakText(
 export const speakEnglish = (text: string, speed?: number) =>
   speakText(text, 'en-US', speed !== undefined ? { speed } : undefined);
 
+/**
+ * Reproduz uma fala em sequência (ex.: Diálogos Reais JVX) aguardando o fim real
+ * do áudio (ou cancelamento imediato via AbortSignal).
+ * Retorna true se concluiu naturalmente e false se foi interrompida/pausada.
+ */
+export async function playAudioLineAndWait(
+  text: string,
+  lang = 'en-US',
+  options?: { speed?: number; signal?: AbortSignal }
+): Promise<boolean> {
+  const clean = text.trim();
+  if (!clean || options?.signal?.aborted) return false;
+  const speed = clampSpeechSpeed(options?.speed ?? getPreferredSpeechSpeed());
+  const signal = options?.signal;
+  const reqId = ++playRequestSeq;
+
+  stopCurrentAudio();
+
+  activeUserRequests += 1;
+  let objectUrl: string | null = null;
+  try {
+    objectUrl = await withTimeout(resolveAudioUrl(clean, lang), 5000);
+  } finally {
+    activeUserRequests = Math.max(0, activeUserRequests - 1);
+  }
+
+  if (signal?.aborted || reqId !== playRequestSeq) return false;
+
+  if (objectUrl) {
+    return new Promise<boolean>((resolve) => {
+      let settled = false;
+      const audio = new Audio(objectUrl!);
+      const pitchAudio = audio as HTMLAudioElement & {
+        preservesPitch?: boolean;
+        mozPreservesPitch?: boolean;
+        webkitPreservesPitch?: boolean;
+      };
+      pitchAudio.preservesPitch = true;
+      pitchAudio.mozPreservesPitch = true;
+      pitchAudio.webkitPreservesPitch = true;
+      audio.defaultPlaybackRate = speed;
+      audio.playbackRate = speed;
+      audio.addEventListener(
+        'loadedmetadata',
+        () => {
+          audio.playbackRate = speed;
+        },
+        { once: true }
+      );
+      currentAudio = audio;
+
+      const finish = (completed: boolean) => {
+        if (settled) return;
+        settled = true;
+        if (signal) signal.removeEventListener('abort', onAbort);
+        if (currentAudio === audio) {
+          audio.pause();
+          currentAudio = null;
+        }
+        resolve(completed);
+      };
+
+      const onAbort = () => finish(false);
+      if (signal) signal.addEventListener('abort', onAbort, { once: true });
+
+      audio.onended = () => finish(true);
+      audio.onerror = () => finish(false);
+      audio.play().catch(() => finish(false));
+    });
+  }
+
+  // Fallback nativo speechSynthesis aguardando onend
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return false;
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(clean);
+    utterance.lang = lang;
+    utterance.rate = speed;
+
+    const finish = (completed: boolean) => {
+      if (settled) return;
+      settled = true;
+      if (signal) signal.removeEventListener('abort', onAbort);
+      resolve(completed);
+    };
+
+    const onAbort = () => {
+      window.speechSynthesis.cancel();
+      finish(false);
+    };
+
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
+    utterance.onend = () => finish(true);
+    utterance.onerror = () => finish(false);
+    window.speechSynthesis.speak(utterance);
+  });
+}
+
 // Fila sequencial global de prefetch (1 worker por vez para não saturar RPM do TTS)
 const prefetchQueue: Array<{ text: string; lang: string; cacheKey: string }> = [];
 const prefetchQueuedKeys = new Set<string>();
