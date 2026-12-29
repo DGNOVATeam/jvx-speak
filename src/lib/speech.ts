@@ -423,7 +423,7 @@ export interface SpeechRecognitionHandle {
 }
 
 export interface StartSpeechRecognitionParams {
-  lang: 'en-US' | 'es-ES';
+  lang: 'pt-BR' | 'en-US' | 'es-ES';
   mode?: 'manual' | 'utterance';
   maxDurationMs?: number;
   silenceAfterSpeechMs?: number;

@@ -229,4 +229,27 @@ describe('startSpeechRecognition', () => {
     expect(onResult).toHaveBeenCalledWith('thirteen');
     expect(onEnd).toHaveBeenCalledTimes(1);
   });
+
+  it('supports pt-BR language for Professor IA voice help', () => {
+    const onResult = vi.fn();
+    const onEnd = vi.fn();
+
+    const handle = startSpeechRecognition({
+      lang: 'pt-BR',
+      mode: 'manual',
+      onResult,
+      onError: vi.fn(),
+      onEnd,
+    });
+
+    const rec = MockSpeechRecognition.instances[0];
+    expect(rec.lang).toBe('pt-BR');
+    rec.onresult?.({
+      results: [{ isFinal: true, length: 1, 0: { transcript: 'Me explica a regra do ON' } }],
+    });
+
+    handle?.stop();
+    expect(onResult).toHaveBeenCalledWith('Me explica a regra do ON');
+    expect(onEnd).toHaveBeenCalledTimes(1);
+  });
 });

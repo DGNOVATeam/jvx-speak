@@ -7,12 +7,15 @@ import {
   ImagePlus,
   LifeBuoy,
   MessageSquarePlus,
+  Mic,
+  MicOff,
   Send,
   Sparkles,
   X,
   ArrowLeft,
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
+import { startSpeechRecognition, type SpeechRecognitionHandle } from '@/lib/speech';
 import { useAuth } from '@/features/auth/AuthContext';
 import {
   createSupportThread,
@@ -44,9 +47,33 @@ export function StudentSupportWidget() {
   const [sending, setSending] = useState(false);
   const [aiThinking, setAiThinking] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [micLang, setMicLang] = useState<'pt-BR' | 'en-US' | 'es-ES'>('pt-BR');
+  const [isRecording, setIsRecording] = useState(false);
+  const [isTranscribing, setIsTranscribing] = useState(false);
+  const [recordingSec, setRecordingSec] = useState(0);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const recRef = useRef<SpeechRecognitionHandle | null>(null);
+  const voiceBaseBodyRef = useRef('');
+
+  useEffect(() => {
+    if (!isRecording) return;
+    const startedAt = Date.now();
+    const id = window.setInterval(() => {
+      setRecordingSec(Math.floor((Date.now() - startedAt) / 1000));
+    }, 500);
+    return () => {
+      window.clearInterval(id);
+      setRecordingSec(0);
+    };
+  }, [isRecording]);
+
+  useEffect(() => {
+    return () => {
+      recRef.current?.stop();
+    };
+  }, []);
 
   useEffect(() => {
     const handler = () => setIsOpen(true);
@@ -204,6 +231,35 @@ export function StudentSupportWidget() {
     setPendingPreview(null);
   };
 
+  const handleToggleMic = () => {
+    if (isRecording) {
+      recRef.current?.stop();
+      return;
+    }
+    setErrorMsg(null);
+    voiceBaseBodyRef.current = body.trim();
+    setIsRecording(true);
+    recRef.current = startSpeechRecognition({
+      lang: micLang,
+      mode: 'manual',
+      maxDurationMs: 60000,
+      onTranscribing: (busy) => setIsTranscribing(busy),
+      onInterim: (liveTranscript) => {
+        const base = voiceBaseBodyRef.current;
+        setBody(base ? `${base} ${liveTranscript}`.trim() : liveTranscript);
+      },
+      onResult: (transcript) => {
+        const base = voiceBaseBodyRef.current;
+        setBody(base ? `${base} ${transcript}`.trim() : transcript);
+      },
+      onError: (msg) => setErrorMsg(msg),
+      onEnd: () => {
+        setIsRecording(false);
+        recRef.current = null;
+      },
+    });
+  };
+
   const requestAiReply = async (threadId: string) => {
     setAiThinking(true);
     setErrorMsg(null);
@@ -235,6 +291,9 @@ export function StudentSupportWidget() {
   };
 
   const handleSend = async () => {
+    if (isRecording) {
+      recRef.current?.stop();
+    }
     if ((!body.trim() && !pendingFile) || sending || aiThinking) return;
     setSending(true);
     setErrorMsg(null);
@@ -361,13 +420,16 @@ export function StudentSupportWidget() {
                 <div className="min-w-0">
                   <p className="text-sm font-bold truncate">Professor IA • JVX SPEAK</p>
                   <p className="text-[11px] text-slate-300 truncate">
-                    Tire qualquer dúvida na hora (texto ou print)
+                    Tire qualquer dúvida na hora (áudio, texto ou print)
                   </p>
                 </div>
               </div>
               <button
                 type="button"
-                onClick={() => setIsOpen(false)}
+                onClick={() => {
+                  recRef.current?.stop();
+                  setIsOpen(false);
+                }}
                 className="rounded-lg p-1.5 text-slate-300 hover:bg-white/10 hover:text-white"
                 aria-label="Fechar atendimento"
               >
@@ -448,7 +510,7 @@ export function StudentSupportWidget() {
                         Envie sua dúvida ao Professor
                       </p>
                       <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
-                        Você pode escrever sua pergunta e até <strong>colar um print da tela (Ctrl+V)</strong> diretamente aqui no chat.
+                        Você pode <strong>falar no microfone</strong> (em PT, EN ou ES), escrever sua pergunta ou <strong>colar um print da tela (Ctrl+V)</strong> diretamente aqui no chat.
                       </p>
                       <input
                         type="text"
@@ -524,6 +586,73 @@ export function StudentSupportWidget() {
                     </div>
                   )}
 
+                  {/* Barra de Voz (áudio -> transcrição ao vivo) */}
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleToggleMic}
+                      disabled={isTranscribing || sending || aiThinking}
+                      aria-pressed={isRecording}
+                      className={`flex-1 inline-flex items-center justify-center gap-2 rounded-xl border px-3 py-2 text-[11px] font-bold transition cursor-pointer disabled:opacity-50 ${
+                        isRecording
+                          ? 'bg-rose-600 border-rose-500 text-white animate-pulse shadow-sm'
+                          : 'border-[#D4AF37]/50 bg-[#D4AF37]/12 text-[#9A7B16] dark:text-[#D4AF37] hover:bg-[#D4AF37]/20'
+                      }`}
+                    >
+                      {isRecording ? (
+                        <>
+                          <MicOff className="h-3.5 w-3.5 shrink-0" />
+                          <span>
+                            Parar ({Math.floor(recordingSec / 60)}:
+                            {String(recordingSec % 60).padStart(2, '0')}) • Toque ao terminar
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <Mic className="h-3.5 w-3.5 shrink-0" />
+                          <span>
+                            {isTranscribing
+                              ? 'Transcrevendo áudio...'
+                              : micLang === 'pt-BR'
+                                ? 'Falar dúvida (PT)'
+                                : micLang === 'en-US'
+                                  ? 'Falar frase (EN)'
+                                  : 'Falar frase (ES)'}
+                          </span>
+                        </>
+                      )}
+                    </button>
+
+                    <div
+                      className="inline-flex items-center rounded-xl border border-slate-200 dark:border-[#1F4E79]/60 bg-white dark:bg-[#06152B] p-0.5 shrink-0"
+                      role="group"
+                      aria-label="Idioma do microfone"
+                    >
+                      {(
+                        [
+                          { code: 'pt-BR', label: 'PT', title: 'Falar em Português' },
+                          { code: 'en-US', label: 'EN', title: 'Falar frase em Inglês para corrigir' },
+                          { code: 'es-ES', label: 'ES', title: 'Falar em Espanhol' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.code}
+                          type="button"
+                          disabled={isRecording}
+                          onClick={() => setMicLang(opt.code)}
+                          title={opt.title}
+                          className={`rounded-lg px-2 py-1 text-[10px] font-bold transition cursor-pointer disabled:opacity-50 ${
+                            micLang === opt.code
+                              ? 'bg-[#D4AF37] text-[#0B1F3B]'
+                              : 'text-slate-500 dark:text-slate-400 hover:text-[#0B1F3B] dark:hover:text-white'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
                   <div className="flex items-end gap-2">
                     <input
                       ref={fileInputRef}
@@ -556,7 +685,13 @@ export function StudentSupportWidget() {
                           handleSend();
                         }
                       }}
-                      placeholder="Escreva sua dúvida ou cole um print (Ctrl+V)..."
+                      placeholder={
+                        isTranscribing
+                          ? 'Transcrevendo sua fala...'
+                          : isRecording
+                            ? 'Fale no seu ritmo — o texto aparece aqui...'
+                            : 'Escreva, fale no microfone ou cole um print...'
+                      }
                       className="flex-1 resize-none rounded-xl border border-slate-200 dark:border-[#1F4E79]/60 bg-white dark:bg-[#06152B] px-3 py-2 text-xs focus:border-[#D4AF37] focus:outline-none"
                     />
 
@@ -564,7 +699,11 @@ export function StudentSupportWidget() {
                       type="button"
                       disabled={sending || aiThinking || (!body.trim() && !pendingFile)}
                       onClick={handleSend}
-                      className="rounded-xl bg-[#D4AF37] p-2.5 text-[#0B1F3B] font-bold hover:brightness-105 disabled:opacity-40 transition shrink-0"
+                      className={`rounded-xl bg-[#D4AF37] p-2.5 text-[#0B1F3B] font-bold hover:brightness-105 disabled:opacity-40 transition shrink-0 cursor-pointer ${
+                        body.trim().length > 0 && !isRecording && !sending && !aiThinking
+                          ? 'jvx-spotlight-ring shadow-md'
+                          : ''
+                      }`}
                       title="Enviar"
                     >
                       <Send className="h-4 w-4" />

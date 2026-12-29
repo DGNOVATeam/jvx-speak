@@ -27,7 +27,12 @@ Deno.serve(async (req) => {
       typeof mimeType === 'string' && mimeType.startsWith('audio/')
         ? mimeType.split(';')[0]
         : 'audio/webm';
-    const targetLang = lang === 'es-ES' ? 'Spanish (Spain)' : 'English';
+    const targetLang =
+      lang === 'pt-BR'
+        ? 'Portuguese (Brazil)'
+        : lang === 'es-ES'
+          ? 'Spanish (Spain)'
+          : 'English';
 
     const geminiKey = Deno.env.get('GEMINI_API_KEY') ?? '';
     const start = Date.now();
