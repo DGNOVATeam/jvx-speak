@@ -253,8 +253,13 @@ export function EssentialsPage() {
     setListening(true);
     recRef.current = startSpeechRecognition({
       lang: 'en-US',
+      mode: 'utterance',
+      maxDurationMs: 25000,
+      silenceAfterSpeechMs: 2500,
+      onInterim: (liveTranscript) => {
+        setSpokenText(liveTranscript);
+      },
       onResult: (transcript) => {
-        setListening(false);
         setSpokenText(transcript);
         const ok = checkEssentialSpokenMatch(
           transcript,
@@ -265,10 +270,12 @@ export function EssentialsPage() {
         if (ok) setScore((s) => s + 1);
       },
       onError: (msg) => {
-        setListening(false);
         setMicError(msg);
       },
-      onEnd: () => setListening(false),
+      onEnd: () => {
+        setListening(false);
+        recRef.current = null;
+      },
     });
   };
 

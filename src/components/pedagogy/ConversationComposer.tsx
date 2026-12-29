@@ -1,6 +1,12 @@
-import type { RefObject } from 'react';
+import { useEffect, useState, type RefObject } from 'react';
 import { Mic, MicOff, Send, Target } from 'lucide-react';
 import { cn } from '@/lib/cn';
+
+function formatElapsed(sec: number): string {
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
 
 export interface ConversationComposerProps {
   input: string;
@@ -16,7 +22,8 @@ export interface ConversationComposerProps {
 
 /**
  * Barra de resposta moderna da Etapa 3 com destaque para a próxima ação
- * (falar no microfone quando vazio, ou enviar quando houver texto).
+ * (falar no microfone quando vazio, ou enviar quando houver texto) e
+ * controle manual do microfone com cronômetro e transcrição ao vivo.
  */
 export function ConversationComposer({
   input,
@@ -30,12 +37,26 @@ export function ConversationComposer({
   onSubmit,
 }: ConversationComposerProps) {
   const listeningChat = isListening && micTarget === 'chat';
+  const [elapsedSec, setElapsedSec] = useState(0);
+
+  useEffect(() => {
+    if (!listeningChat) return;
+    const startedAt = Date.now();
+    const id = window.setInterval(() => {
+      setElapsedSec(Math.floor((Date.now() - startedAt) / 1000));
+    }, 500);
+    return () => {
+      window.clearInterval(id);
+      setElapsedSec(0);
+    };
+  }, [listeningChat]);
+
   const hasInput = input.trim().length > 0;
   const spotlightMic = !listeningChat && !isTranscribing && !isSending && !hasInput;
-  const spotlightSend = !isSending && hasInput;
+  const spotlightSend = !isSending && hasInput && !listeningChat;
 
   const cueText = listeningChat
-    ? 'Gravando... fale em voz alta e toque novamente para encerrar.'
+    ? `Microfone ligado (${formatElapsed(elapsedSec)}) — fale no seu ritmo; só desliga quando você tocar em "Parar gravação".`
     : isTranscribing
       ? 'Transcrevendo sua fala...'
       : hasInput
@@ -47,10 +68,17 @@ export function ConversationComposer({
       <div
         className={cn(
           'jvx-action-cue',
+          listeningChat && '!border-rose-500/50 !bg-rose-500/12 !text-rose-700 dark:!text-rose-200',
           hasInput && !listeningChat && 'border-[#22C9A4]/45 bg-[#22C9A4]/10 text-[#0F6E58] dark:text-[#7CE8CE]'
         )}
       >
-        <Target className="h-3.5 w-3.5 shrink-0 text-[#9A7B16] dark:text-[var(--jvx-gold)]" aria-hidden="true" />
+        <Target
+          className={cn(
+            'h-3.5 w-3.5 shrink-0',
+            listeningChat ? 'text-rose-500 animate-pulse' : 'text-[#9A7B16] dark:text-[var(--jvx-gold)]'
+          )}
+          aria-hidden="true"
+        />
         <span>{cueText}</span>
       </div>
 
@@ -73,7 +101,7 @@ export function ConversationComposer({
           {listeningChat ? (
             <>
               <MicOff className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>Parar gravação</span>
+              <span>Parar gravação ({formatElapsed(elapsedSec)}) • Toque ao terminar</span>
             </>
           ) : (
             <>
@@ -98,18 +126,25 @@ export function ConversationComposer({
           disabled={isTranscribing}
           aria-label={listeningChat ? 'Parar microfone' : 'Falar resposta no microfone'}
           aria-pressed={listeningChat}
-          title={listeningChat ? 'Parar microfone' : 'Praticar Fala (Speaking)'}
-          className={cn(
-            'hidden sm:inline-flex h-11 w-11 items-center justify-center rounded-full border-2 transition shrink-0 cursor-pointer',
+          title={
             listeningChat
-              ? 'bg-rose-600 border-rose-500 text-white animate-pulse shadow-md'
+              ? `Parar gravação (${formatElapsed(elapsedSec)})`
+              : 'Praticar Fala (Speaking)'
+          }
+          className={cn(
+            'hidden sm:inline-flex h-11 items-center justify-center rounded-full border-2 transition shrink-0 cursor-pointer',
+            listeningChat
+              ? 'px-3 gap-1.5 bg-rose-600 border-rose-500 text-white animate-pulse shadow-md text-xs font-bold'
               : spotlightMic
-                ? 'border-[#F8E7A6] bg-gradient-to-br from-[#D4AF37] to-[#E5C158] text-[#0B1F3B] shadow-md jvx-spotlight-ring hover:brightness-105'
-                : 'border-[var(--jvx-gold)]/70 bg-[var(--jvx-gold)]/15 text-[#9A7B16] dark:text-[var(--jvx-gold)] hover:bg-[var(--jvx-gold)] hover:text-[var(--jvx-navy)]'
+                ? 'w-11 border-[#F8E7A6] bg-gradient-to-br from-[#D4AF37] to-[#E5C158] text-[#0B1F3B] shadow-md jvx-spotlight-ring hover:brightness-105'
+                : 'w-11 border-[var(--jvx-gold)]/70 bg-[var(--jvx-gold)]/15 text-[#9A7B16] dark:text-[var(--jvx-gold)] hover:bg-[var(--jvx-gold)] hover:text-[var(--jvx-navy)]'
           )}
         >
           {listeningChat ? (
-            <MicOff className="h-4 w-4" aria-hidden="true" />
+            <>
+              <MicOff className="h-4 w-4" aria-hidden="true" />
+              <span className="tabular-nums">{formatElapsed(elapsedSec)}</span>
+            </>
           ) : (
             <Mic className="h-4 w-4" aria-hidden="true" />
           )}
@@ -128,7 +163,7 @@ export function ConversationComposer({
             isTranscribing
               ? 'Transcrevendo sua fala...'
               : listeningChat
-                ? 'Ouvindo sua fala...'
+                ? 'Fale no seu ritmo — o texto aparece aqui...'
                 : 'Fale no microfone ou escreva sua resposta...'
           }
           className="min-w-0 flex-1 rounded-xl border border-slate-300 dark:border-[var(--jvx-border-subtle)] bg-white dark:bg-[var(--jvx-bg)] px-3.5 py-2.5 min-h-[44px] text-sm text-slate-900 dark:text-[var(--jvx-text-primary)] placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-[var(--jvx-gold)] focus:outline-none focus:ring-2 focus:ring-[var(--jvx-gold)]/20 transition"

@@ -409,11 +409,71 @@ export function prefetchAudio(
 
 // ============================================================================
 // Reconhecimento de Fala (Speaking Practice)
-// Usa Web Speech API nativa (Chrome/Edge/Android/Safari) com fallback automático
-// para MediaRecorder + Gemini (ai-stt) em navegadores/PWAs sem SpeechRecognition.
+// - Modo 'manual' (padrão): mantém o microfone ligado até o aluno clicar em
+//   "Parar" (com teto de segurança de 60s), ignora 'no-speech', reinicia
+//   silenciosamente caso o Chrome/Android feche cedo e entrega transcrição
+//   ao vivo via onInterim.
+// - Modo 'utterance': aguarda o aluno começar sem fechar em 3s (teto 25s) e
+//   encerra 2,5s após detectar fala (ou quando o aluno clicar em parar).
+// - Fallback automático para MediaRecorder + Gemini (ai-stt) em iOS PWA ou
+//   navegadores sem Web Speech API.
 // ============================================================================
 export interface SpeechRecognitionHandle {
   stop: () => void;
+}
+
+export interface StartSpeechRecognitionParams {
+  lang: 'en-US' | 'es-ES';
+  mode?: 'manual' | 'utterance';
+  maxDurationMs?: number;
+  silenceAfterSpeechMs?: number;
+  onInterim?: (liveTranscript: string) => void;
+  onResult: (transcript: string) => void;
+  onError: (msg: string) => void;
+  onEnd: () => void;
+  onTranscribing?: (busy: boolean) => void;
+}
+
+function normalizeText(value: string): string {
+  return value.replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Une segmentos confirmados, final atual e parcial atual removendo espaços
+ * duplicados e repetições consecutivas típicas do Chrome Android em continuous=true.
+ */
+export function mergeTranscriptSegments(
+  committed: string[],
+  currentFinal: string,
+  currentInterim: string
+): string {
+  const parts: string[] = [];
+
+  const pushUnique = (raw: string) => {
+    const clean = normalizeText(raw);
+    if (!clean) return;
+    if (parts.length === 0) {
+      parts.push(clean);
+      return;
+    }
+    const prev = parts[parts.length - 1];
+    const prevLower = prev.toLowerCase();
+    const cleanLower = clean.toLowerCase();
+    if (cleanLower === prevLower || prevLower.endsWith(cleanLower)) {
+      return;
+    }
+    if (cleanLower.startsWith(prevLower)) {
+      parts[parts.length - 1] = clean;
+      return;
+    }
+    parts.push(clean);
+  };
+
+  for (const seg of committed) pushUnique(seg);
+  pushUnique(currentFinal);
+  pushUnique(currentInterim);
+
+  return normalizeText(parts.join(' '));
 }
 
 function blobToBase64(blob: Blob): Promise<string> {
@@ -429,13 +489,9 @@ function blobToBase64(blob: Blob): Promise<string> {
   });
 }
 
-function startMediaRecorderFallback(params: {
-  lang: 'en-US' | 'es-ES';
-  onResult: (transcript: string) => void;
-  onError: (msg: string) => void;
-  onEnd: () => void;
-  onTranscribing?: (busy: boolean) => void;
-}): SpeechRecognitionHandle | null {
+function startMediaRecorderFallback(
+  params: StartSpeechRecognitionParams
+): SpeechRecognitionHandle | null {
   if (
     typeof navigator === 'undefined' ||
     !navigator.mediaDevices?.getUserMedia ||
@@ -446,14 +502,42 @@ function startMediaRecorderFallback(params: {
     return null;
   }
 
+  const maxDurationMs = params.maxDurationMs ?? (params.mode === 'utterance' ? 25000 : 60000);
   let recorder: MediaRecorder | null = null;
   let stream: MediaStream | null = null;
   let stopped = false;
+  let ended = false;
+  let maxTimer: ReturnType<typeof setTimeout> | null = null;
   const chunks: BlobPart[] = [];
+
+  const clearMaxTimer = () => {
+    if (maxTimer !== null) {
+      clearTimeout(maxTimer);
+      maxTimer = null;
+    }
+  };
+
+  const finishOnce = () => {
+    if (ended) return;
+    ended = true;
+    clearMaxTimer();
+    params.onEnd();
+  };
 
   const cleanupStream = () => {
     stream?.getTracks().forEach((t) => t.stop());
     stream = null;
+  };
+
+  const stopRecording = () => {
+    stopped = true;
+    clearMaxTimer();
+    if (recorder && recorder.state !== 'inactive') {
+      recorder.stop();
+    } else {
+      cleanupStream();
+      finishOnce();
+    }
   };
 
   navigator.mediaDevices
@@ -478,7 +562,7 @@ function startMediaRecorderFallback(params: {
         const finalType = recorder?.mimeType || mimeType || 'audio/webm';
         const blob = new Blob(chunks, { type: finalType });
         if (blob.size < 400) {
-          params.onEnd();
+          finishOnce();
           return;
         }
         try {
@@ -498,59 +582,50 @@ function startMediaRecorderFallback(params: {
           params.onError(err instanceof Error ? err.message : 'Erro ao transcrever o áudio.');
         } finally {
           params.onTranscribing?.(false);
-          params.onEnd();
+          finishOnce();
         }
       };
 
       recorder.start();
+      maxTimer = setTimeout(stopRecording, maxDurationMs);
     })
     .catch(() => {
       cleanupStream();
       params.onError('Permissão de microfone negada. Libere o microfone nas configurações do navegador.');
-      params.onEnd();
+      finishOnce();
     });
 
   return {
-    stop: () => {
-      stopped = true;
-      if (recorder && recorder.state !== 'inactive') {
-        recorder.stop();
-      } else {
-        cleanupStream();
-        params.onEnd();
-      }
-    },
+    stop: stopRecording,
   };
 }
 
-export function startSpeechRecognition(params: {
-  lang: 'en-US' | 'es-ES';
-  onResult: (transcript: string) => void;
-  onError: (msg: string) => void;
-  onEnd: () => void;
-  onTranscribing?: (busy: boolean) => void;
-}): SpeechRecognitionHandle | null {
+interface SpeechRecognitionResultEventLike {
+  results: ArrayLike<{
+    isFinal?: boolean;
+    length: number;
+    [index: number]: { transcript: string } | undefined;
+  }>;
+}
+
+interface BrowserSpeechRecognition {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  maxAlternatives: number;
+  onresult: ((e: SpeechRecognitionResultEventLike) => void) | null;
+  onerror: ((e: { error: string }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+}
+
+export function startSpeechRecognition(
+  params: StartSpeechRecognitionParams
+): SpeechRecognitionHandle | null {
   const win = window as unknown as {
-    SpeechRecognition?: new () => {
-      lang: string;
-      interimResults: boolean;
-      maxAlternatives: number;
-      onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
-      onerror: (e: { error: string }) => void;
-      onend: () => void;
-      start: () => void;
-      stop: () => void;
-    };
-    webkitSpeechRecognition?: new () => {
-      lang: string;
-      interimResults: boolean;
-      maxAlternatives: number;
-      onresult: (e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void;
-      onerror: (e: { error: string }) => void;
-      onend: () => void;
-      start: () => void;
-      stop: () => void;
-    };
+    SpeechRecognition?: new () => BrowserSpeechRecognition;
+    webkitSpeechRecognition?: new () => BrowserSpeechRecognition;
   };
 
   const isIosStandalone =
@@ -567,28 +642,184 @@ export function startSpeechRecognition(params: {
     return startMediaRecorderFallback(params);
   }
 
-  const recognition = new RecognitionCtor();
-  recognition.lang = params.lang;
-  recognition.interimResults = false;
-  recognition.maxAlternatives = 1;
+  const mode = params.mode ?? 'manual';
+  const maxDurationMs = params.maxDurationMs ?? (mode === 'utterance' ? 25000 : 60000);
+  const silenceAfterSpeechMs = params.silenceAfterSpeechMs ?? 2500;
+  const startedAt = Date.now();
 
-  recognition.onresult = (event) => {
-    const transcript = event.results?.[0]?.[0]?.transcript ?? '';
-    if (transcript) params.onResult(transcript);
+  let stoppedByUser = false;
+  let finalized = false;
+  let activeRecognition: BrowserSpeechRecognition | null = null;
+  let restartTimer: ReturnType<typeof setTimeout> | null = null;
+  let silenceTimer: ReturnType<typeof setTimeout> | null = null;
+  let maxTimer: ReturnType<typeof setTimeout> | null = null;
+  let stopFallbackTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const committedSegments: string[] = [];
+  let sessionFinal = '';
+  let sessionInterim = '';
+
+  const clearTimers = () => {
+    if (restartTimer !== null) {
+      clearTimeout(restartTimer);
+      restartTimer = null;
+    }
+    if (silenceTimer !== null) {
+      clearTimeout(silenceTimer);
+      silenceTimer = null;
+    }
+    if (maxTimer !== null) {
+      clearTimeout(maxTimer);
+      maxTimer = null;
+    }
+    if (stopFallbackTimer !== null) {
+      clearTimeout(stopFallbackTimer);
+      stopFallbackTimer = null;
+    }
   };
 
-  recognition.onerror = (event) => {
-    params.onError(
-      event.error === 'not-allowed'
-        ? 'Permissão de microfone negada. Libere o microfone no navegador.'
-        : `Erro no microfone: ${event.error}`
-    );
+  const commitCurrentSession = () => {
+    const mergedSession = mergeTranscriptSegments([], sessionFinal, sessionInterim);
+    if (mergedSession) {
+      const next = mergeTranscriptSegments(committedSegments, mergedSession, '');
+      committedSegments.length = 0;
+      if (next) committedSegments.push(next);
+    }
+    sessionFinal = '';
+    sessionInterim = '';
   };
 
-  recognition.onend = () => params.onEnd();
-  recognition.start();
+  const finalizeOnce = () => {
+    if (finalized) return;
+    finalized = true;
+    stoppedByUser = true;
+    clearTimers();
+    commitCurrentSession();
+    const finalText = mergeTranscriptSegments(committedSegments, '', '');
+    if (finalText) {
+      params.onResult(finalText);
+    }
+    params.onEnd();
+  };
+
+  const requestStop = () => {
+    if (finalized) return;
+    stoppedByUser = true;
+    if (restartTimer !== null) {
+      clearTimeout(restartTimer);
+      restartTimer = null;
+    }
+    if (silenceTimer !== null) {
+      clearTimeout(silenceTimer);
+      silenceTimer = null;
+    }
+    if (maxTimer !== null) {
+      clearTimeout(maxTimer);
+      maxTimer = null;
+    }
+    if (activeRecognition) {
+      try {
+        activeRecognition.stop();
+      } catch {
+        finalizeOnce();
+        return;
+      }
+      if (stopFallbackTimer === null) {
+        stopFallbackTimer = setTimeout(finalizeOnce, 300);
+      }
+    } else {
+      finalizeOnce();
+    }
+  };
+
+  const startAttempt = () => {
+    if (stoppedByUser || finalized) return;
+
+    const recognition = new RecognitionCtor();
+    activeRecognition = recognition;
+    recognition.lang = params.lang;
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    recognition.maxAlternatives = 1;
+
+    recognition.onresult = (event) => {
+      if (finalized) return;
+      const finals: string[] = [];
+      const interims: string[] = [];
+
+      for (let i = 0; i < event.results.length; i += 1) {
+        const res = event.results[i];
+        const txt = res?.[0]?.transcript ?? '';
+        if (!txt.trim()) continue;
+        if (res.isFinal) {
+          finals.push(txt);
+        } else {
+          interims.push(txt);
+        }
+      }
+
+      sessionFinal = mergeTranscriptSegments(finals, '', '');
+      sessionInterim = normalizeText(interims.join(' '));
+      const combined = mergeTranscriptSegments(committedSegments, sessionFinal, sessionInterim);
+
+      if (combined) {
+        params.onInterim?.(combined);
+        if (mode === 'utterance' && !stoppedByUser) {
+          if (silenceTimer !== null) clearTimeout(silenceTimer);
+          silenceTimer = setTimeout(requestStop, silenceAfterSpeechMs);
+        }
+      }
+    };
+
+    recognition.onerror = (event) => {
+      if (finalized) return;
+      if ((event.error === 'no-speech' || event.error === 'aborted') && !stoppedByUser) {
+        return;
+      }
+      stoppedByUser = true;
+      clearTimers();
+      params.onError(
+        event.error === 'not-allowed' || event.error === 'service-not-allowed'
+          ? 'Permissão de microfone negada. Libere o microfone no navegador.'
+          : event.error === 'audio-capture'
+            ? 'Nenhum microfone detectado neste dispositivo.'
+            : `Erro no microfone: ${event.error}`
+      );
+      finalizeOnce();
+    };
+
+    recognition.onend = () => {
+      if (activeRecognition === recognition) {
+        activeRecognition = null;
+      }
+      if (finalized) return;
+
+      commitCurrentSession();
+      const withinLimit = Date.now() - startedAt < maxDurationMs;
+
+      if (!stoppedByUser && withinLimit) {
+        restartTimer = setTimeout(startAttempt, 180);
+        return;
+      }
+
+      finalizeOnce();
+    };
+
+    try {
+      recognition.start();
+    } catch {
+      if (!stoppedByUser && Date.now() - startedAt < maxDurationMs) {
+        restartTimer = setTimeout(startAttempt, 250);
+      } else {
+        finalizeOnce();
+      }
+    }
+  };
+
+  maxTimer = setTimeout(requestStop, maxDurationMs);
+  startAttempt();
 
   return {
-    stop: () => recognition.stop(),
+    stop: requestStop,
   };
 }

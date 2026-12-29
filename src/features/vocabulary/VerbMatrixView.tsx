@@ -200,16 +200,20 @@ export function VerbMatrixView({
   const handleToggleMic = (targetSentence: string) => {
     if (recording) {
       recRef.current?.stop();
-      setRecording(false);
       return;
     }
     setMicError(null);
     setRecording(true);
     recRef.current = startSpeechRecognition({
       lang: 'en-US',
+      mode: 'utterance',
+      maxDurationMs: 25000,
+      silenceAfterSpeechMs: 2500,
       onTranscribing: (busy) => setTranscribing(busy),
+      onInterim: (liveTranscript) => {
+        setSpokenText(liveTranscript);
+      },
       onResult: (transcript) => {
-        setRecording(false);
         setSpokenText(transcript);
         const match = checkSpokenMatch(targetSentence, transcript);
         if (!drillFeedback) {
@@ -218,10 +222,12 @@ export function VerbMatrixView({
         }
       },
       onError: (msg) => {
-        setRecording(false);
         setMicError(msg);
       },
-      onEnd: () => setRecording(false),
+      onEnd: () => {
+        setRecording(false);
+        recRef.current = null;
+      },
     });
   };
 

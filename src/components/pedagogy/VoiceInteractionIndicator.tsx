@@ -50,7 +50,7 @@ export function VoiceInteractionIndicator({
       {state === 'listening' && (
         <>
           <Mic className="h-3.5 w-3.5 shrink-0 animate-pulse" aria-hidden="true" />
-          <span>Escutando sua fala no microfone...</span>
+          <span>Microfone ativo — fale no seu ritmo e toque em &ldquo;Parar gravação&rdquo; ao terminar.</span>
         </>
       )}
       {state === 'transcribing' && (

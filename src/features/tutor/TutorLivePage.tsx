@@ -228,7 +228,6 @@ export function TutorLivePage() {
   const toggleRecording = () => {
     if (recording) {
       recRef.current?.stop();
-      setRecording(false);
       return;
     }
 
@@ -236,17 +235,24 @@ export function TutorLivePage() {
     setRecording(true);
     recRef.current = startSpeechRecognition({
       lang: targetLanguage === 'es-ES' ? 'es-ES' : 'en-US',
+      mode: 'manual',
+      maxDurationMs: 60000,
+      onInterim: (liveTranscript) => {
+        setInput(liveTranscript);
+      },
       onResult: (transcript) => {
-        setRecording(false);
+        setInput('');
         if (transcript.trim()) {
           void handleSendTurn(transcript.trim());
         }
       },
       onError: (msg) => {
-        setRecording(false);
         setErrorMsg(msg);
       },
-      onEnd: () => setRecording(false),
+      onEnd: () => {
+        setRecording(false);
+        recRef.current = null;
+      },
     });
   };
 
@@ -555,14 +561,21 @@ export function TutorLivePage() {
               type="button"
               disabled={!started || loadingTurn}
               onClick={toggleRecording}
-              className={`rounded-xl p-3 transition shrink-0 ${
+              className={`rounded-xl p-3 transition shrink-0 inline-flex items-center gap-1.5 cursor-pointer ${
                 recording
-                  ? 'bg-rose-500 text-white animate-pulse'
+                  ? 'bg-rose-500 text-white animate-pulse px-3.5 text-xs font-bold'
                   : 'border border-slate-200 dark:border-[#1F4E79]/60 bg-white dark:bg-[#0B1F3B] text-[#D4AF37] hover:border-[#D4AF37]'
               } disabled:opacity-40`}
-              title={recording ? 'Parar gravação' : 'Responder por voz'}
+              title={recording ? 'Parar e enviar' : 'Responder por voz'}
             >
-              {recording ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+              {recording ? (
+                <>
+                  <MicOff className="h-4 w-4" />
+                  <span>Parar e enviar</span>
+                </>
+              ) : (
+                <Mic className="h-4 w-4" />
+              )}
             </button>
 
             <input

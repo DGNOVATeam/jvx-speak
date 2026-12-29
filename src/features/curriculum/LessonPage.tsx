@@ -312,28 +312,65 @@ export function LessonPage() {
   const [isListening, setIsListening] = useState(false);
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [micTarget, setMicTarget] = useState<'chat' | 'final'>('chat');
+  const [recordingSec, setRecordingSec] = useState(0);
   const recognitionRef = useRef<SpeechRecognitionHandle | null>(null);
+  const micBaseTextRef = useRef('');
+
+  useEffect(() => {
+    if (!isListening) return;
+    const startedAt = Date.now();
+    const id = window.setInterval(() => {
+      setRecordingSec(Math.floor((Date.now() - startedAt) / 1000));
+    }, 500);
+    return () => {
+      window.clearInterval(id);
+      setRecordingSec(0);
+    };
+  }, [isListening]);
+
+  useEffect(() => {
+    return () => {
+      recognitionRef.current?.stop();
+    };
+  }, []);
+
+  const joinWithBase = (base: string, transcript: string) =>
+    base ? `${base} ${transcript}`.trim() : transcript;
 
   const toggleMicFor = (target: 'chat' | 'final') => {
     if (isListening) {
       recognitionRef.current?.stop();
-      setIsListening(false);
       return;
     }
     setErrorMsg(null);
     setMicTarget(target);
+    micBaseTextRef.current = (target === 'final' ? exerciseAnswer : input).trim();
     setIsListening(true);
     recognitionRef.current = startSpeechRecognition({
       lang: speechLang,
-      onResult: (transcript) => {
+      mode: 'manual',
+      maxDurationMs: 60000,
+      onInterim: (liveTranscript) => {
+        const merged = joinWithBase(micBaseTextRef.current, liveTranscript);
         if (target === 'final') {
-          setExerciseAnswer((prev) => (prev ? `${prev.trim()} ${transcript}` : transcript));
+          setExerciseAnswer(merged);
         } else {
-          setInput((prev) => (prev ? `${prev.trim()} ${transcript}` : transcript));
+          setInput(merged);
+        }
+      },
+      onResult: (transcript) => {
+        const merged = joinWithBase(micBaseTextRef.current, transcript);
+        if (target === 'final') {
+          setExerciseAnswer(merged);
+        } else {
+          setInput(merged);
         }
       },
       onError: (msg) => setErrorMsg(msg),
-      onEnd: () => setIsListening(false),
+      onEnd: () => {
+        setIsListening(false);
+        recognitionRef.current = null;
+      },
       onTranscribing: setIsTranscribing,
     });
   };
@@ -1020,7 +1057,10 @@ export function LessonPage() {
                         {isListening && micTarget === 'final' ? (
                           <>
                             <MicOff className="h-4 w-4 shrink-0" aria-hidden="true" />
-                            <span>Parar gravação</span>
+                            <span>
+                              Parar gravação ({Math.floor(recordingSec / 60)}:
+                              {String(recordingSec % 60).padStart(2, '0')}) • Toque ao terminar
+                            </span>
                           </>
                         ) : (
                           <>

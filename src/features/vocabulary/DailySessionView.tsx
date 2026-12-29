@@ -209,21 +209,36 @@ export function DailySessionView({
     }
   };
 
+  const sentenceBaseRef = useRef('');
+
   const handleToggleMic = (mode: 'speaking' | 'sentence') => {
     if (recording) {
       recRef.current?.stop();
-      setRecording(false);
       return;
     }
     setMicError(null);
+    if (mode === 'sentence') {
+      sentenceBaseRef.current = sentenceInput.trim();
+    }
     setRecording(true);
     recRef.current = startSpeechRecognition({
       lang: 'en-US',
+      mode: mode === 'sentence' ? 'manual' : 'utterance',
+      maxDurationMs: mode === 'sentence' ? 60000 : 25000,
+      silenceAfterSpeechMs: 2500,
       onTranscribing: (busy) => setTranscribing(busy),
-      onResult: (transcript) => {
-        setRecording(false);
+      onInterim: (liveTranscript) => {
         if (mode === 'sentence') {
-          setSentenceInput((prev) => (prev ? `${prev} ${transcript}` : transcript));
+          const base = sentenceBaseRef.current;
+          setSentenceInput(base ? `${base} ${liveTranscript}`.trim() : liveTranscript);
+        } else {
+          setSpokenText(liveTranscript);
+        }
+      },
+      onResult: (transcript) => {
+        if (mode === 'sentence') {
+          const base = sentenceBaseRef.current;
+          setSentenceInput(base ? `${base} ${transcript}`.trim() : transcript);
           return;
         }
         setSpokenText(transcript);
@@ -233,10 +248,12 @@ export function DailySessionView({
         }
       },
       onError: (msg) => {
-        setRecording(false);
         setMicError(msg);
       },
-      onEnd: () => setRecording(false),
+      onEnd: () => {
+        setRecording(false);
+        recRef.current = null;
+      },
     });
   };
 
